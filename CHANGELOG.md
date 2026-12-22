@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Subscriptions on the same host now use independent files and display names. Update preserves edits made during download and the settings panel hides the full URL.
 - Subscription imports now handle wrapped Base64 and keep proxy labels distinct from the generated selector, direct and block outbounds.
 
 ## [1.2.1] — 2026-06-06
