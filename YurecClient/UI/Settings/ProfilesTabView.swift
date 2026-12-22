@@ -43,7 +43,8 @@ struct ProfilesTabView: View {
             HStack(spacing: 8) {
                 Button("Add...") { pickFile() }
                 Button("Add from URL...") { showAddSubscriptionSheet = true }
-                Button("Remove") { removeSelected() }.disabled(selectedProfileID == nil)
+                Button("Remove") { removeSelected() }
+                    .disabled(selectedProfileID == nil || selectedProfileID == refreshingProfileID)
                 Button("Open in Editor") { openSelected() }.disabled(selectedProfileID == nil)
                 Spacer()
                 Button("New Profile...") { showNewProfileSheet = true }
@@ -105,7 +106,7 @@ struct ProfilesTabView: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
             HStack(spacing: 8) {
-                Text(url.absoluteString)
+                Text(verbatim: url.host ?? "Subscription")
                     .font(.caption)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -256,7 +257,8 @@ struct ProfilesTabView: View {
     private func addFromSubscription(name: String, url: URL) {
         Task {
             do {
-                try await profileManager.addProfileFromSubscription(name: name, subscriptionURL: url)
+                let imported = try await profileManager.addProfileFromSubscription(name: name, subscriptionURL: url)
+                selectedProfileID = imported.id
             } catch {
                 await MainActor.run { present(error) }
             }
@@ -317,12 +319,13 @@ struct AddSubscriptionSheet: View {
 
     @State private var urlText = ""
     @State private var name = ""
-    @State private var nameEdited = false
 
     private var parsedURL: URL? {
-        let trimmed = urlText.trimmingCharacters(in: .whitespaces)
+        let trimmed = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        return URL(string: trimmed)
+        guard let url = URL(string: trimmed),
+              ProfileManager.subscriptionIdentity(url) != nil else { return nil }
+        return url
     }
 
     var body: some View {
@@ -331,23 +334,23 @@ struct AddSubscriptionSheet: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Subscription URL").font(.caption).foregroundColor(.secondary)
-                TextField("https://...", text: $urlText)
+                SecureField("https://...", text: $urlText)
                     .frame(width: 360)
-                    .onChange(of: urlText) { _ in suggestName() }
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Profile Name").font(.caption).foregroundColor(.secondary)
-                TextField("Name", text: $name)
+                Text("Profile Name (optional)").font(.caption).foregroundColor(.secondary)
+                TextField("Use subscription name", text: $name)
                     .frame(width: 360)
-                    .onChange(of: name) { _ in nameEdited = true }
+                Text("Leave blank to use the name provided by the server.")
+                    .font(.caption).foregroundColor(.secondary)
             }
 
             HStack {
                 Spacer()
                 Button("Cancel") { isPresented = false }
                 Button("Add") { submit() }
-                    .disabled(parsedURL == nil || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(parsedURL == nil)
                     .keyboardShortcut(.return)
             }
         }
@@ -355,16 +358,9 @@ struct AddSubscriptionSheet: View {
         .frame(width: 420)
     }
 
-    private func suggestName() {
-        guard !nameEdited, let url = parsedURL else { return }
-        name = url.host ?? ""
-        nameEdited = false
-    }
-
     private func submit() {
         guard let url = parsedURL else { return }
-        let trimmedName = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmedName.isEmpty else { return }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         isPresented = false
         onAdd(trimmedName, url)
     }
