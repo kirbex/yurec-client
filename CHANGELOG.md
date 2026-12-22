@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Subscription imports now handle wrapped Base64 and keep proxy labels distinct from the generated selector, direct and block outbounds.
+
 ## [1.2.1] — 2026-06-06
 
 ### Improvements
