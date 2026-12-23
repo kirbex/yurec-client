@@ -8,9 +8,9 @@ struct Profile: Identifiable, Equatable {
     let name: String
     let path: URL
 
-    init(path: URL) {
-        self.id = UUID()
-        self.name = path.deletingPathExtension().lastPathComponent
+    init(path: URL, name: String? = nil, id: UUID = UUID()) {
+        self.id = id
+        self.name = name ?? path.deletingPathExtension().lastPathComponent
         self.path = path
     }
 }
@@ -22,21 +22,32 @@ class ProfileManager: ObservableObject {
     @Published var activeProfile: Profile?
 
     private let profilesDir: URL
+    private let defaults: UserDefaults
+    private let subscriptionSession: URLSession
     private var fsEventStream: FSEventStreamRef?
 
-    private init() {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        profilesDir = home.appendingPathComponent(".singbox/profiles")
+    private convenience init() {
+        self.init(profilesDirectory: FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".singbox/profiles", isDirectory: true))
+    }
+
+    /// Explicit dependencies allow tests without real profiles, preferences or network.
+    init(profilesDirectory: URL, defaults: UserDefaults = .standard,
+         subscriptionSession: URLSession = URLSession(configuration: .ephemeral), watchesChanges: Bool = true) {
+        profilesDir = profilesDirectory
+        self.defaults = defaults
+        self.subscriptionSession = subscriptionSession
         createProfilesDirIfNeeded()
         loadProfiles()
         restoreActiveProfile()
-        startWatching()
+        if watchesChanges { startWatching() }
     }
 
     // MARK: - Directory Setup
 
     private func createProfilesDirIfNeeded() {
-        try? FileManager.default.createDirectory(at: profilesDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: profilesDir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
     }
 
     // MARK: - Profile Loading
@@ -51,20 +62,26 @@ class ProfileManager: ObservableObject {
             .filter { $0.pathExtension == "json" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
 
-        let newProfiles = jsonFiles.map { Profile(path: $0) }
+        let previousIDs = Dictionary(uniqueKeysWithValues: profiles.map { ($0.path, $0.id) })
+        let newProfiles = jsonFiles.map { url in
+            Profile(path: url, name: defaults.string(forKey: displayNameKey(for: url)),
+                    id: previousIDs[url] ?? UUID())
+        }
 
         // Всегда вызывается из main queue (init + FSEvents через DispatchQueue.main)
         // Обновляем синхронно, чтобы restoreActiveProfile() видел актуальный список
         profiles = newProfiles
-        if let active = activeProfile,
-           !newProfiles.contains(where: { $0.path == active.path }) {
-            activeProfile = newProfiles.first
-            persistActiveProfile()
+        if let active = activeProfile {
+            activeProfile = newProfiles.first(where: { $0.path == active.path }) ?? newProfiles.first
+            if activeProfile?.path != active.path { persistActiveProfile() }
+        } else if let first = newProfiles.first {
+            // Do not overwrite a saved selection before restoreActiveProfile runs.
+            activeProfile = first
         }
     }
 
     private func restoreActiveProfile() {
-        let stored = UserDefaults.standard.string(forKey: "activeProfilePath")
+        let stored = defaults.string(forKey: "activeProfilePath")
         if let stored = stored, let url = URL(string: stored) {
             activeProfile = profiles.first(where: { $0.path == url }) ?? profiles.first
         } else {
@@ -85,10 +102,14 @@ class ProfileManager: ObservableObject {
     }
 
     private func persistActiveProfile() {
-        UserDefaults.standard.set(activeProfile?.path.absoluteString, forKey: "activeProfilePath")
+        defaults.set(activeProfile?.path.absoluteString, forKey: "activeProfilePath")
     }
 
     // MARK: - Profile CRUD
+
+    private func displayNameKey(for url: URL) -> String {
+        "profileDisplayName.v1.\(url.standardizedFileURL.absoluteString)"
+    }
 
     func addProfile(from sourceURL: URL) throws {
         let destination = profilesDir.appendingPathComponent(sourceURL.lastPathComponent)
@@ -99,8 +120,13 @@ class ProfileManager: ObservableObject {
     }
 
     func removeProfile(_ profile: Profile) throws {
-        setSubscriptionURL(nil, for: profile)
+        // Resolve metadata identity while the file still exists. Foundation's
+        // standardized file URL may differ after removal of the final component.
+        let nameKey = displayNameKey(for: profile.path)
         try FileManager.default.removeItem(at: profile.path)
+        setSubscriptionURL(nil, for: profile)
+        defaults.removeObject(forKey: nameKey)
+        loadProfiles()
     }
 
     func createNewProfile(name: String) throws {
@@ -120,15 +146,15 @@ class ProfileManager: ObservableObject {
     // MARK: - Subscription Support
 
     func subscriptionURL(for profile: Profile) -> URL? {
-        guard let stored = UserDefaults.standard.string(forKey: subscriptionKey(for: profile)) else { return nil }
+        guard let stored = defaults.string(forKey: subscriptionKey(for: profile)) else { return nil }
         return URL(string: stored)
     }
 
     private func setSubscriptionURL(_ url: URL?, for profile: Profile) {
         if let url = url {
-            UserDefaults.standard.set(url.absoluteString, forKey: subscriptionKey(for: profile))
+            defaults.set(url.absoluteString, forKey: subscriptionKey(for: profile))
         } else {
-            UserDefaults.standard.removeObject(forKey: subscriptionKey(for: profile))
+            defaults.removeObject(forKey: subscriptionKey(for: profile))
         }
     }
 
@@ -136,29 +162,126 @@ class ProfileManager: ObservableObject {
         "subscriptionURL_\(profile.path.absoluteString)"
     }
 
-    func addProfileFromSubscription(name: String, subscriptionURL: URL) async throws {
-        let fileName = name.hasSuffix(".json") ? name : "\(name).json"
-        let destination = profilesDir.appendingPathComponent(fileName)
-        if FileManager.default.fileExists(atPath: destination.path) {
-            throw ProfileError.alreadyExists
+    @MainActor @discardableResult
+    func addProfileFromSubscription(name: String, subscriptionURL: URL) async throws -> Profile {
+        let manualName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !manualName.isEmpty && !Self.isValidSubscriptionName(manualName) {
+            throw ProfileError.invalidDisplayName
         }
-        let raw = try await fetchData(from: subscriptionURL)
-        let configData = try SubscriptionParser.buildSingboxConfig(from: raw)
-        try configData.write(to: destination, options: .atomic)
-        let profile = Profile(path: destination)
+        try requireNewSubscription(subscriptionURL)
+        let downloaded = try await fetchSubscription(from: subscriptionURL)
+        try Task.checkCancellation()
+        // Another import can complete while the request is suspended.
+        try requireNewSubscription(subscriptionURL)
+        loadProfiles()
+        let preferredName = manualName.isEmpty
+            ? (downloaded.title ?? subscriptionURL.host ?? "Subscription") : manualName
+        let displayName = availableSubscriptionName(preferredName)
+        // Credentials and display labels never become filenames. Existing paths
+        // remain the identity of all previously imported profiles and settings.
+        let destination = profilesDir.resolvingSymlinksInPath().standardizedFileURL
+            .appendingPathComponent("subscription-\(UUID().uuidString).json")
+        try writeSubscription(downloaded.data, to: destination, replacing: false)
+        let profile: Profile
+        do {
+            // Match the URL spelling returned by loadProfiles for path-keyed metadata.
+            guard let storedPath = try FileManager.default.contentsOfDirectory(
+                at: profilesDir, includingPropertiesForKeys: nil
+            ).first(where: { $0.lastPathComponent == destination.lastPathComponent }) else {
+                throw ProfileError.profileNotFound
+            }
+            profile = Profile(path: storedPath)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+        defaults.set(displayName, forKey: displayNameKey(for: profile.path))
         setSubscriptionURL(subscriptionURL, for: profile)
-    }
-
-    func refreshProfile(_ profile: Profile) async throws {
-        guard let url = subscriptionURL(for: profile) else {
-            throw ProfileError.noSubscriptionURL
+        loadProfiles()
+        guard let imported = profiles.first(where: { $0.path == profile.path }) else {
+            throw ProfileError.profileNotFound
         }
-        let raw = try await fetchData(from: url)
-        let configData = try SubscriptionParser.buildSingboxConfig(from: raw)
-        try configData.write(to: profile.path, options: .atomic)
+        persistActiveProfile()
+        return imported
     }
 
-    private func fetchData(from url: URL) async throws -> Data {
+    /// Keep path and query bytes significant. Fragments never reach the server.
+    static func subscriptionIdentity(_ url: URL) -> String? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = parts.host, !host.isEmpty else { return nil }
+        parts.fragment = nil
+        parts.scheme = scheme
+        parts.host = host.lowercased()
+        if parts.port == (scheme == "https" ? 443 : 80) { parts.port = nil }
+        if parts.percentEncodedPath.isEmpty { parts.percentEncodedPath = "/" }
+        return parts.string
+    }
+
+    private func requireNewSubscription(_ url: URL) throws {
+        guard let identity = Self.subscriptionIdentity(url) else { throw ProfileError.invalidSubscriptionURL }
+        let files = try FileManager.default.contentsOfDirectory(at: profilesDir, includingPropertiesForKeys: nil)
+        for file in files where file.pathExtension == "json" {
+            if let stored = subscriptionURL(for: Profile(path: file)), Self.subscriptionIdentity(stored) == identity {
+                throw ProfileError.duplicateSubscription
+            }
+        }
+    }
+
+    private static func isValidSubscriptionName(_ name: String) -> Bool {
+        !name.isEmpty && name.count <= 80 && !name.unicodeScalars.contains {
+            CharacterSet.controlCharacters.union(.newlines).contains($0)
+        }
+    }
+
+    private func availableSubscriptionName(_ proposedName: String) -> String {
+        let base = String(proposedName.prefix(80))
+        var candidate = base
+        var number = 2
+        while profiles.contains(where: { $0.name.compare(candidate, options: .caseInsensitive) == .orderedSame }) {
+            let suffix = " (\(number))"
+            candidate = String(base.prefix(80 - suffix.count)) + suffix
+            number += 1
+        }
+        return candidate
+    }
+
+    @MainActor
+    func refreshProfile(_ profile: Profile) async throws {
+        guard let url = subscriptionURL(for: profile) else { throw ProfileError.noSubscriptionURL }
+        guard Self.subscriptionIdentity(url) != nil else { throw ProfileError.invalidSubscriptionURL }
+        let original = try Data(contentsOf: profile.path)
+        let downloaded = try await fetchSubscription(from: url)
+        try Task.checkCancellation()
+        // The editor, Remove and another Update can all run during the download.
+        guard profiles.contains(where: { $0.id == profile.id && $0.path == profile.path }),
+              subscriptionURL(for: profile) == url,
+              (try? Data(contentsOf: profile.path)) == original else {
+            throw ProfileError.profileChanged
+        }
+        try writeSubscription(downloaded.data, to: profile.path, replacing: true)
+    }
+
+    /// Publish complete files with private permissions even in a legacy directory.
+    private func writeSubscription(_ data: Data, to destination: URL, replacing: Bool) throws {
+        let fm = FileManager.default
+        let staging = profilesDir.appendingPathComponent(".import-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false,
+                               attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: staging) }
+        let file = staging.appendingPathComponent("profile")
+        try data.write(to: file, options: .withoutOverwriting)
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        if replacing {
+            guard rename(file.path, destination.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } else {
+            try fm.moveItem(at: file, to: destination)
+        }
+    }
+
+    private func fetchSubscription(from url: URL) async throws -> (data: Data, title: String?) {
         var request = URLRequest(url: url)
         if let hwid = Self.hardwareUUID() {
             request.setValue(hwid, forHTTPHeaderField: "x-hwid")
@@ -168,11 +291,28 @@ class ProfileManager: ObservableObject {
         request.setValue(Self.deviceModel(),                                 forHTTPHeaderField: "x-device-model")
         request.setValue("YurecClient/1.0 (macOS; \(Self.osVersion()))",     forHTTPHeaderField: "User-Agent")
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await subscriptionSession.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw ProfileError.downloadFailed
         }
-        return data
+        var title = http.value(forHTTPHeaderField: "profile-title")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let encoded = title, encoded.lowercased().hasPrefix("base64:") {
+            title = Data(base64Encoded: String(encoded.dropFirst(7))).flatMap { String(data: $0, encoding: .utf8) }
+        }
+        title = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let decoded = title, !Self.isValidSubscriptionName(decoded) || decoded.contains("://") {
+            title = nil
+        }
+        let config = try SubscriptionParser.buildSingboxConfig(from: data)
+        // The parser also accepts arbitrary JSON with a route or outbounds key.
+        guard let object = try JSONSerialization.jsonObject(with: config) as? [String: Any],
+              let outbounds = object["outbounds"] as? [[String: Any]], !outbounds.isEmpty,
+              outbounds.allSatisfy({ ($0["type"] as? String)?.isEmpty == false }),
+              object["route"] == nil || object["route"] is [String: Any] else {
+            throw ProfileError.invalidSubscription
+        }
+        return (config, title)
     }
 
     static func hardwareUUID() -> String? {
@@ -203,12 +343,12 @@ class ProfileManager: ObservableObject {
 
     func socks5Port(for profile: Profile) -> Int {
         let key = "socks5Port_\(profile.path.absoluteString)"
-        let stored = UserDefaults.standard.integer(forKey: key)
+        let stored = defaults.integer(forKey: key)
         return stored > 0 ? stored : ProfileManager.defaultSocks5Port
     }
 
     func setSocks5Port(_ port: Int, for profile: Profile) {
-        UserDefaults.standard.set(port, forKey: "socks5Port_\(profile.path.absoluteString)")
+        defaults.set(port, forKey: "socks5Port_\(profile.path.absoluteString)")
     }
 
     private func emptyProfileTemplate() -> String {
@@ -288,12 +428,24 @@ class ProfileManager: ObservableObject {
 }
 
 enum ProfileError: LocalizedError {
+    case duplicateSubscription
+    case invalidSubscriptionURL
+    case invalidDisplayName
+    case profileChanged
+    case invalidSubscription
+    case profileNotFound
     case alreadyExists
     case downloadFailed
     case noSubscriptionURL
 
     var errorDescription: String? {
         switch self {
+        case .duplicateSubscription: return "This subscription is already imported. Select its profile and use Update."
+        case .invalidSubscriptionURL: return "Enter an HTTP or HTTPS subscription URL."
+        case .invalidDisplayName: return "Use a name of 1–80 characters without line breaks or control characters."
+        case .profileChanged: return "The profile changed during download. Review it before updating again."
+        case .invalidSubscription: return "The subscription has no usable outbound configuration."
+        case .profileNotFound: return "This profile is no longer available. Reload the profile list."
         case .alreadyExists: return "A profile with that name already exists."
         case .downloadFailed: return "Failed to download profile from the subscription URL."
         case .noSubscriptionURL: return "This profile has no subscription URL."

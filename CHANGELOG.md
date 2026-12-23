@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Subscriptions on the same host now use independent files and display names. Update preserves edits made during download and the settings panel hides the full URL.
+- Subscription imports now handle wrapped Base64 and keep proxy labels distinct from the generated selector, direct and block outbounds.
+
 ### Automatic routes
 
 - Added optional profile-based failover, strict and preferred exit countries,

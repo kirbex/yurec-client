@@ -215,7 +215,7 @@ A standard sing-box JSON with:
 
 - **SOCKS5 Port** — port for SOCKS5 mode (default 2080)
 - **App Routing override** — flag and a profile-specific app list that replaces the global one
-- **Subscription** — the subscription URL (shown for subscription-based profiles) and an **Update** button
+- **Subscription** — the subscription host and an **Update** button
 
 ---
 
@@ -228,11 +228,11 @@ A subscription is a URL that serves a list of proxy servers. When added, YurecCl
 Settings → Profiles → **Add from URL...**
 
 - **Subscription URL** — the subscription link
-- **Profile Name** — profile name (pre-filled from the URL hostname)
+- **Profile Name** — optional. The default comes from `profile-title` or the host. Different URLs on the same host get independent profiles.
 
 ### Updating
 
-The profile settings panel shows the subscription URL and an **Update** button — clicking it re-downloads and overwrites the config. Per-profile settings (SOCKS5 port, App Routing) are preserved.
+The profile settings panel shows the host and an **Update** button — clicking it re-downloads and overwrites the config. Per-profile settings (SOCKS5 port, App Routing) are preserved.
 
 ### Supported response formats
 
