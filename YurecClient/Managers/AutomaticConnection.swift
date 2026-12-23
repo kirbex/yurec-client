@@ -1,0 +1,214 @@
+import Foundation
+import Darwin
+import SystemConfiguration
+
+struct AutoStatus: Equatable {
+    let title: String
+    var tag: String?
+    var details: [String] = []
+    var checking = false
+    var measuredCountries: [String: String] = [:]
+}
+
+/// All session state is confined to the main queue. A round runs on an immutable
+/// snapshot and can never publish into a later session, profile or network.
+final class AutomaticConnection {
+    let profile: URL
+    let link: LocalRouteLink
+    let runtime: Data
+    private let binary: URL
+    private let source: Data
+    private var routes: [AutoRoute]
+    private var choice: RouteSelection
+    private var worker: RouteCore?
+    private var timer: Timer?
+    private var pending: BlockOperation?
+    private var network: String?
+    private var next = Date.distantPast
+    private var lastDeep = Date.distantPast
+    private var turn = 0
+    private var onStatus: ((AutoStatus) -> Void)?
+    private var state = AutoStatus(title: "Selecting a route…") {
+        didSet { if oldValue != state { onStatus?(state) } }
+    }
+
+    init(profile: URL, binary: URL, preferences: RoutePreferences, policy: RoutePolicy) throws {
+        self.profile = profile
+        self.binary = binary
+        let data = try Data(contentsOf: profile)
+        guard FileManager.default.isExecutableFile(atPath: binary.path) else { throw AutoRouteError.unavailable }
+        guard let catalog = RouteCatalog(data, preferences: preferences) else { throw AutoRouteError.invalidProfile }
+        source = data
+        routes = catalog.routes
+        choice = RouteSelection(policy)
+        guard !choice.eligible(routes).isEmpty else { throw AutoRouteError.invalidProfile }
+        link = try LocalRouteLink()
+        runtime = try link.runtime(data, selector: catalog.selector)
+    }
+
+    func begin(_ handler: @escaping (AutoStatus) -> Void) {
+        onStatus = handler
+        handler(state)
+        let timer = Timer(timeInterval: 4, repeats: true) { [weak self] _ in self?.tick() }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        tick()
+    }
+
+    func refresh() {
+        guard pending == nil else { return }
+        next = .distantPast
+        lastDeep = .distantPast
+        tick(force: true)
+    }
+
+    func change(to policy: RoutePolicy) {
+        reset()
+        choice = RouteSelection(policy)
+        state = AutoStatus(title: "Selecting a route…", measuredCountries: state.measuredCountries)
+        tick()
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        onStatus = nil
+        reset()
+    }
+
+    private func reset() {
+        pending?.cancel()
+        pending = nil
+        worker?.stop()
+        worker = nil
+        choice = RouteSelection(choice.policy)
+        lastDeep = .distantPast
+        next = .distantPast
+        network = nil
+    }
+
+    private static func physicalNetwork() -> (String, String)? {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let head = list else { return nil }
+        defer { freeifaddrs(head) }
+        let store = SCDynamicStoreCreate(nil, "YurecClient.AutomaticRoutes" as CFString, nil, nil)
+        let global = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any]
+        let preferred = global?["PrimaryInterface"] as? String
+        var found: [(String, String)] = []
+        var cursor: UnsafeMutablePointer<ifaddrs>? = head
+        while let entry = cursor {
+            let item = entry.pointee
+            cursor = item.ifa_next
+            guard let addr = item.ifa_addr, addr.pointee.sa_family == AF_INET,
+                  item.ifa_flags & UInt32(IFF_UP | IFF_RUNNING) == UInt32(IFF_UP | IFF_RUNNING) else { continue }
+            let name = String(cString: item.ifa_name)
+            guard name.hasPrefix("en"), name.dropFirst(2).allSatisfy(\.isNumber) else { continue }
+            let ip = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
+            guard ip != 0, UInt32(bigEndian: ip) >> 16 != 0xa9fe else { continue }
+            found.append((name, "\(name)-\(ip)"))
+        }
+        return found.first { $0.0 == preferred } ?? found.first
+    }
+
+    private func tick(force: Bool = false) {
+        guard timer != nil else { return }
+        guard (try? Data(contentsOf: profile)) == source else {
+            reset()
+            state = AutoStatus(title: "Profile changed · reconnect")
+            return
+        }
+        guard let (interface, identity) = Self.physicalNetwork() else {
+            reset()
+            state = AutoStatus(title: "No physical network · waiting")
+            return
+        }
+        if network != identity || worker?.ready == false {
+            reset()
+            network = identity
+            state = AutoStatus(title: "Selecting a route…", measuredCountries: state.measuredCountries)
+        }
+        guard pending == nil, Date() >= next else { return }
+        let deep = Date().timeIntervalSince(lastDeep) >= 240
+        let plan = choice, core = binary, snapshot = routes, round = turn
+        turn += 1
+        next = Date().addingTimeInterval(Double.random(in: 57...63))
+        state.checking = true
+        let token = BlockOperation()
+        pending = token
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let verifyCountry: Bool
+            switch plan.policy {
+            case .only, .prefer: verifyCountry = true
+            default: verifyCountry = false
+            }
+            let samples = plan.measure(snapshot, deep: deep, turn: round, check: { batch, large in
+                RouteProbe.run(batch, deep: force ? Set(batch.map(\.tag)) : large, binary: core,
+                               interface: interface, verifyCountry: verifyCountry,
+                               cancelled: { token.isCancelled })
+            }, retry: {
+                for _ in 0..<50 {
+                    if token.isCancelled { return false }
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+                return true
+            }, invalidate: {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.pending === token, !token.isCancelled else { return }
+                    self.worker?.stop()
+                    self.worker = nil
+                    self.state = AutoStatus(title: "Confirming exit country…", checking: true,
+                                            measuredCountries: self.state.measuredCountries)
+                }
+            })
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !token.isCancelled, self.timer != nil else { return }
+                self.pending = nil
+                guard Self.physicalNetwork()?.1 == identity,
+                      (try? Data(contentsOf: self.profile)) == self.source else {
+                    self.reset()
+                    self.tick()
+                    return
+                }
+                if deep { self.lastDeep = Date() }
+                self.apply(samples, interface: interface)
+            }
+        }
+    }
+
+    private func apply(_ samples: RouteSelection.Samples, interface: String) {
+        var measured = state.measuredCountries
+        var details = [String]()
+        for index in routes.indices {
+            let tag = routes[index].tag
+            guard let result = samples[tag] else { continue }
+            if let country = result.country {
+                measured[tag] = country
+                routes[index].observedCountry = country
+            }
+            let label = result.country.map { " · " + $0 } ?? ""
+            let quality = result.degraded ? " · partial" : ""
+            details.append("\(tag)\(label) · \(result.ms) ms\(quality)")
+        }
+        let previous = choice.current
+        guard let chosen = choice.choose(routes, samples, now: ProcessInfo.processInfo.systemUptime) else {
+            worker?.stop()
+            worker = nil
+            state = AutoStatus(title: "No verified route · retrying", details: details, measuredCountries: measured)
+            return
+        }
+        if previous != chosen.tag || worker?.ready != true {
+            worker?.stop()
+            worker = nil
+            do {
+                worker = try RouteCore(binary: binary, config: link.worker(chosen, interface: interface),
+                                       port: link.port)
+            } catch {
+                choice = RouteSelection(choice.policy)
+                state = AutoStatus(title: "Channel unavailable · retrying", details: details, measuredCountries: measured)
+                return
+            }
+        }
+        let delay = samples[chosen.tag].map { " · \($0.ms) ms" } ?? ""
+        state = AutoStatus(title: chosen.tag + delay, tag: chosen.tag, details: details, measuredCountries: measured)
+    }
+}

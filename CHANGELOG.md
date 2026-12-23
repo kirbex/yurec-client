@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Automatic routes
+
+- Added optional profile-based failover, strict and preferred exit countries,
+  custom groups and latency-based selection. The original profile stays intact.
+- Added isolated menu, selection, sing-box configuration and loopback tests.
+  System TUN acceptance is pending. See [the test guide](docs/automatic-routes.md).
+
 ### Safety
 
 - **Explicit sing-box process ownership** — YurecClient no longer adopts or

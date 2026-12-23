@@ -11,6 +11,9 @@ class ProxyManager: ObservableObject {
     @Published var currentMode: ConnectionMode?
     @Published private(set) var lastStartFailure: String?
 
+    @Published private(set) var automaticStatus: AutoStatus?
+    private(set) var automatic: AutomaticConnection?
+
     private var runningPID: Int32?
     private var runningProcess: Process?  // strong ref so process isn't deallocated
     private var statusTimer: Timer?
@@ -121,6 +124,22 @@ class ProxyManager: ObservableObject {
             )
         }
 
+        let url = URL(fileURLWithPath: profilePath)
+        let preferences = RoutePreferences.read(url)
+        let session: AutomaticConnection?
+        if let policy = preferences.policy {
+            do {
+                session = try AutomaticConnection(profile: url, binary: URL(fileURLWithPath: binaryPath),
+                                                   preferences: preferences, policy: policy)
+            } catch let error as AutoRouteError {
+                return failStart(error.localizedDescription)
+            } catch {
+                return failStart(AutoRouteError.invalidProfile.localizedDescription)
+            }
+        } else {
+            session = nil
+        }
+
         // Resolve the actual config path
         let configPath: String
         switch mode {
@@ -128,10 +147,11 @@ class ProxyManager: ObservableObject {
             // Strip legacy sing-box < 1.13 inbound fields (sniff, sniff_override_destination, …)
             // if present. socks-in inbound is kept so Telegram and other apps configured to use
             // the local SOCKS proxy continue to work in TUN mode.
-            if let sanitizedURL = try? ConfigTransformer.makeTunConfig(from: profilePath) {
+            if let sanitizedURL = try? ConfigTransformer.makeTunConfig(from: profilePath, runtime: session?.runtime) {
                 tempConfigURL = sanitizedURL
                 configPath = sanitizedURL.path
             } else {
+                guard session == nil else { return failStart("Cannot prepare the automatic TUN configuration.") }
                 configPath = profilePath
             }
 
@@ -142,7 +162,9 @@ class ProxyManager: ObservableObject {
             }
             let activeProfile = ProfileManager.shared.profiles.first { $0.path.path == profilePath }
             let routedNames = AppRoutingStore.shared.effectiveProcessNames(for: activeProfile)
-            guard let tmpURL = try? ConfigTransformer.makeSocks5Config(from: profilePath, port: port, routedProcessNames: routedNames) else {
+            guard let tmpURL = try? ConfigTransformer.makeSocks5Config(
+                from: profilePath, port: port, routedProcessNames: routedNames, runtime: session?.runtime
+            ) else {
                 return failStart("The selected profile could not be transformed for SOCKS5 mode.")
             }
             tempConfigURL = tmpURL
@@ -227,7 +249,11 @@ class ProxyManager: ObservableObject {
         // terminationHandler is called on an arbitrary thread when the process exits
         task.terminationHandler = { [weak self] proc in
             print("[YurecClient] terminationHandler: PID=\(proc.processIdentifier) status=\(proc.terminationStatus)")
-            DispatchQueue.main.async { self?.handleProcessTermination() }
+            DispatchQueue.main.async {
+                // A late exit must never stop the replacement worker or restore its DNS.
+                guard let self, self.runningProcess === proc else { return }
+                self.handleProcessTermination()
+            }
         }
 
         // Apply mode-specific system networking:
@@ -244,7 +270,15 @@ class ProxyManager: ObservableObject {
                 SystemProxyHelper.enableSOCKS5(port: port)
             }
         }
+        automatic = session
+        session?.begin { [weak self] status in self?.automaticStatus = status }
         return true
+    }
+
+    private func stopAutomatic() {
+        automatic?.stop()
+        automatic = nil
+        automaticStatus = nil
     }
 
     func stop() {
@@ -265,6 +299,7 @@ class ProxyManager: ObservableObject {
     }
 
     private func cleanupMode() {
+        stopAutomatic()
         logForwarder?.stop()
         logForwarder = nil
         if let url = tempConfigURL {
@@ -441,6 +476,7 @@ class ProxyManager: ObservableObject {
     }
 
     func forceCleanup() {
+        stopAutomatic()
         logForwarder?.stop()
         logForwarder = nil
         if let proc = runningProcess, proc.isRunning { proc.terminate() }
@@ -502,6 +538,7 @@ class ProxyManager: ObservableObject {
 
     @discardableResult
     private func failStart(_ message: String) -> Bool {
+        if !isRunning { cleanupMode() }
         lastStartFailure = message
         print("[YurecClient] start blocked: \(message)")
         return false

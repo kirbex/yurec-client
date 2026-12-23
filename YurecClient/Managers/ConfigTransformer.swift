@@ -29,8 +29,9 @@ enum ConfigTransformer {
         }
     }
 
-    static func makeSocks5Config(from profilePath: String, port: Int, routedProcessNames: [String] = []) throws -> URL {
-        guard let data = FileManager.default.contents(atPath: profilePath) else {
+    static func makeSocks5Config(from profilePath: String, port: Int, routedProcessNames: [String] = [],
+                                 runtime: Data? = nil) throws -> URL {
+        guard let data = runtime ?? FileManager.default.contents(atPath: profilePath) else {
             throw Error.unreadable
         }
         guard var config = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -159,17 +160,15 @@ enum ConfigTransformer {
         // Write to temp file (deleted on stop)
         let out = FileManager.default.temporaryDirectory
             .appendingPathComponent("yurec-socks5-\(UUID().uuidString).json")
-        let outData = try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
-        try outData.write(to: out)
-        return out
+        return try writePrivate(config, to: out)
     }
 
     /// Sanitizes a profile config for plain TUN mode by stripping legacy inbound fields
     /// removed in sing-box 1.13.0 (`sniff`, `sniff_override_destination`, `domain_strategy`,
     /// `udp_timeout`). Returns the path to a sanitized temp file, or `nil` if the profile is
     /// already clean (so the caller can use the original file directly).
-    static func makeTunConfig(from profilePath: String) throws -> URL? {
-        guard let data = FileManager.default.contents(atPath: profilePath) else {
+    static func makeTunConfig(from profilePath: String, runtime: Data? = nil) throws -> URL? {
+        guard let data = runtime ?? FileManager.default.contents(atPath: profilePath) else {
             throw Error.unreadable
         }
         guard var config = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -178,16 +177,23 @@ enum ConfigTransformer {
 
         let inbounds = (config["inbounds"] as? [[String: Any]]) ?? []
         let sanitized = inbounds.map { Self.sanitizeTunInbound($0) }
-        guard !zip(inbounds, sanitized).allSatisfy({ NSDictionary(dictionary: $0.0).isEqual(to: $0.1) }) else {
+        guard runtime != nil || !zip(inbounds, sanitized).allSatisfy({ NSDictionary(dictionary: $0.0).isEqual(to: $0.1) }) else {
             return nil  // nothing to change — use original file
         }
         config["inbounds"] = sanitized
 
         let out = FileManager.default.temporaryDirectory
             .appendingPathComponent("yurec-tun-\(UUID().uuidString).json")
-        let outData = try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
-        try outData.write(to: out)
-        return out
+        return try writePrivate(config, to: out)
+    }
+
+    private static func writePrivate(_ config: [String: Any], to url: URL) throws -> URL {
+        let data = try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
+        guard FileManager.default.createFile(atPath: url.path, contents: data,
+                                             attributes: [.posixPermissions: 0o600]) else {
+            throw Error.unreadable
+        }
+        return url
     }
 
     // Removes legacy per-inbound fields deprecated in sing-box 1.11.0 and removed in 1.13.0.

@@ -2,6 +2,8 @@
 
 A macOS menu bar application — a graphical front-end for [sing-box](https://sing-box.sagernet.org/). Lets you start sing-box in two modes (TUN and SOCKS5) with a single click from the status bar, manage configuration profiles, and configure per-process traffic routing.
 
+[Automatic routes](docs/automatic-routes.md) is opt-in per profile. Choose failover, a verified exit country, a preferred country with fallback, a named group or latency-based selection.
+
 ---
 
 ## Table of Contents

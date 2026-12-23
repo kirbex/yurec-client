@@ -239,6 +239,7 @@ struct ProfilesTabView: View {
         guard let profile = selectedProfile else { return }
         do {
             try profileManager.removeProfile(profile)
+            RoutePreferences().save(profile.path)
             selectedProfileID = nil
         } catch { present(error) }
     }

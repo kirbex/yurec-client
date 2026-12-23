@@ -54,6 +54,11 @@ class StatusMenuController: NSObject {
             .sink { [weak self] _ in self?.buildMenu() }
             .store(in: &cancellables)
 
+        proxyManager.$automaticStatus
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.buildMenu() }
+            .store(in: &cancellables)
+
         proxyManager.$singBoxVersion
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.buildMenu() }
@@ -171,11 +176,32 @@ class StatusMenuController: NSObject {
         profilesItem.submenu = profilesSubmenu
         menu.addItem(profilesItem)
 
+        if let path = profileManager.activeProfile?.path {
+            let ownsSession = proxyManager.automatic?.profile == path
+            let status = ownsSession ? proxyManager.automaticStatus : nil
+            menu.addItem(AutomaticRouteMenu.make(profile: path, running: proxyManager.isRunning,
+                status: status, update: { [weak self] value in
+                    guard let self, self.profileManager.activeProfile?.path == path else { return }
+                    if self.proxyManager.isRunning {
+                        guard let session = self.proxyManager.automatic, session.profile == path,
+                              let policy = value.policy else { return }
+                        session.change(to: policy)
+                    }
+                    value.save(path)
+                    self.buildMenu()
+                }, refresh: { [weak self] in
+                    guard let session = self?.proxyManager.automatic, session.profile == path else { return }
+                    session.refresh()
+                }))
+        }
+
         menu.addItem(.separator())
 
         // Connection status label
         let statusTitle: String
-        if proxyManager.isRunning, let mode = proxyManager.currentMode {
+        if let status = proxyManager.automaticStatus {
+            statusTitle = status.title
+        } else if proxyManager.isRunning, let mode = proxyManager.currentMode {
             statusTitle = "Connected · \(mode.displayName)"
         } else {
             statusTitle = "Disconnected"
