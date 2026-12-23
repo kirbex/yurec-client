@@ -128,8 +128,60 @@ private enum AutomaticRouteTests {
         precondition(!RouteProbe.check(Data(repeating: 0, count: size), size: size, secondary: false))
         precondition(RouteProbe.check(Data(repeating: 48, count: size), size: size, secondary: false))
         precondition(RouteProbe.check(Data(repeating: 0, count: size), size: size, secondary: true))
+        sustainedFailure(nodes)
         try runtime(data, catalog, url)
         print("Passed: five imports, country detection, custom selectors, unsafe nodes, groups, failover, hold, latency and isolation")
+    }
+
+    static func sustainedFailure(_ nodes: [AutoRoute]) {
+        let routes = [nodes[0], nodes[2], nodes[1]]
+        let a = routes[0].tag, b = routes[1].tag, reserve = routes[2].tag
+        var strict = RouteSelection(.only("TJ"))
+        var preferred = RouteSelection(.prefer("TJ"))
+        var switches = 0, prior: String?
+        for minute in 0..<1440 {
+            let time = Double(minute * 60)
+            var pool: RouteSelection.Samples = [:]
+            if minute < 10 || minute >= 1200 { pool[a] = sample(300, "TJ") }
+            if minute < 60 || minute >= 1200 { pool[b] = sample(340, "TJ") }
+            if minute < 180 || minute >= 900 { pool[reserve] = sample(40, "DE") }
+            // A fast reply from an unexpected country is still unacceptable.
+            if (60..<180).contains(minute) { pool[a] = sample(150, "DE") }
+            let locked = strict.choose(routes, pool, now: time)
+            if (60..<1200).contains(minute) { precondition(locked == nil) }
+            else { precondition(locked?.tag == (minute < 10 || minute >= 1200 ? a : b)) }
+            let chosen = preferred.choose(routes, pool, now: time)?.tag
+            if (180..<900).contains(minute) { precondition(chosen == nil) }
+            if (900...1200).contains(minute) { precondition(chosen == reserve) }
+            if minute > 1200 { precondition(chosen == a) }
+            if chosen != prior { switches += 1; prior = chosen }
+        }
+        precondition(switches == 6)
+
+        for secondary in [false, true] {
+            var speed = RouteSelection(.fastest)
+            for minute in 0...45 {
+                let samples = speed.measure(routes, deep: minute % 4 == 0, turn: minute, check: { batch, full in
+                    var result = RouteSelection.Samples()
+                    for path in batch where path.tag == a || (path.tag == b && minute > 0) {
+                        let large = full.contains(path.tag)
+                        result[path.tag] = RouteSample(ms: path.tag == a ? 350 : 65, full: large, country: nil,
+                                                       degraded: secondary || large, secondary: secondary)
+                    }
+                    return result
+                }, retry: { true })
+                let picked = speed.choose(routes, samples, now: Double(minute * 60))
+                precondition(picked?.tag == (minute < 6 ? a : b))
+            }
+        }
+        var incomparable = RouteSelection(.fastest)
+        _ = incomparable.choose(routes, [a: sample(350)], now: 0)
+        for minute in 1...45 {
+            let other = RouteSample(ms: 10, full: true, country: nil, degraded: true, secondary: true)
+            let winner = incomparable.choose(routes, [a: sample(350), b: other], now: Double(minute * 60))
+            precondition(winner?.tag == a, "latencies to different services must not be compared")
+        }
+        print("Passed: 1440 simulated minutes, 12h total outage, wrong country, recovery and partial checks")
     }
 
     static func runtime(_ data: Data, _ catalog: RouteCatalog, _ url: URL) throws {

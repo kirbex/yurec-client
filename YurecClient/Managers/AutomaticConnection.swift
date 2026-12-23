@@ -16,6 +16,10 @@ final class AutomaticConnection {
     let profile: URL
     let link: LocalRouteLink
     let runtime: Data
+    typealias Network = () -> (String, String)?
+    typealias Probe = ([AutoRoute], Set<String>, URL, String, Bool, @escaping () -> Bool) -> RouteSelection.Samples
+    private let currentNetwork: Network
+    private let probe: Probe
     private let binary: URL
     private let source: Data
     private var routes: [AutoRoute]
@@ -32,7 +36,11 @@ final class AutomaticConnection {
         didSet { if oldValue != state { onStatus?(state) } }
     }
 
-    init(profile: URL, binary: URL, preferences: RoutePreferences, policy: RoutePolicy) throws {
+    init(profile: URL, binary: URL, preferences: RoutePreferences, policy: RoutePolicy,
+         network: @escaping Network = AutomaticConnection.physicalNetwork,
+         probe: @escaping Probe = RouteProbe.run) throws {
+        self.currentNetwork = network
+        self.probe = probe
         self.profile = profile
         self.binary = binary
         let data = try Data(contentsOf: profile)
@@ -117,7 +125,7 @@ final class AutomaticConnection {
             state = AutoStatus(title: "Profile changed · reconnect")
             return
         }
-        guard let (interface, identity) = Self.physicalNetwork() else {
+        guard let (interface, identity) = currentNetwork() else {
             reset()
             state = AutoStatus(title: "No physical network · waiting")
             return
@@ -129,7 +137,7 @@ final class AutomaticConnection {
         }
         guard pending == nil, Date() >= next else { return }
         let deep = Date().timeIntervalSince(lastDeep) >= 240
-        let plan = choice, core = binary, snapshot = routes, round = turn
+        let plan = choice, core = binary, snapshot = routes, round = turn, measure = probe
         turn += 1
         next = Date().addingTimeInterval(Double.random(in: 57...63))
         state.checking = true
@@ -142,9 +150,8 @@ final class AutomaticConnection {
             default: verifyCountry = false
             }
             let samples = plan.measure(snapshot, deep: deep, turn: round, check: { batch, large in
-                RouteProbe.run(batch, deep: force ? Set(batch.map(\.tag)) : large, binary: core,
-                               interface: interface, verifyCountry: verifyCountry,
-                               cancelled: { token.isCancelled })
+                measure(batch, force ? Set(batch.map(\.tag)) : large, core, interface,
+                        verifyCountry, { token.isCancelled })
             }, retry: {
                 for _ in 0..<50 {
                     if token.isCancelled { return false }
@@ -163,7 +170,7 @@ final class AutomaticConnection {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !token.isCancelled, self.timer != nil else { return }
                 self.pending = nil
-                guard Self.physicalNetwork()?.1 == identity,
+                guard self.currentNetwork()?.1 == identity,
                       (try? Data(contentsOf: self.profile)) == self.source else {
                     self.reset()
                     self.tick()

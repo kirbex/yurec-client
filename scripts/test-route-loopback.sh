@@ -9,6 +9,7 @@ xcrun swiftc -parse-as-library -module-cache-path "${SWIFT_MODULE_CACHE_PATH:-$s
     YurecClient/Managers/RouteProbe.swift Tests/RouteLoopbackTests.swift -o "$scratch/tests"
 python3 - "$scratch/tests" "$SING_BOX_BINARY" <<'PY'
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 import subprocess
 import sys
 import threading
@@ -29,7 +30,8 @@ try:
         server.label = label
         servers.append(server)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-    subprocess.run(sys.argv[1:] + [str(s.server_port) for s in servers], check=True, timeout=40)
+    subprocess.run(sys.argv[1:] + [str(s.server_port) for s in servers], check=True,
+                   timeout=40 * int(os.environ.get("ROUTE_TEST_CYCLES", "1")))
 finally:
     for server in servers:
         server.shutdown()

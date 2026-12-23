@@ -220,7 +220,8 @@ struct RouteProbe {
         guard !cancelled(), let delay else { return nil }
         let trace = (full || verifyCountry)
             ? request("https://www.cloudflare.com/cdn-cgi/trace", size: Self.small)?.0 : nil
-        return RouteSample(ms: delay, full: full, country: RouteSample.country(from: trace), degraded: degraded)
+        return RouteSample(ms: delay, full: full, country: RouteSample.country(from: trace),
+                           degraded: degraded, secondary: !first)
     }
 
     /// Keep a bad protocol option on one node from disabling the whole pool.

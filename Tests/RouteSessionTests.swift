@@ -1,0 +1,96 @@
+import Foundation
+
+/// Real loopback listeners and the production session state machine. Measurements
+/// are gated in memory so no proxy, DNS server or external service is contacted.
+@main
+private enum RouteSessionTests {
+    private static func spin(_ condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(6)
+        while !condition() && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(condition(), "session transition timed out")
+    }
+
+    private final class Gate {
+        let started = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+
+        func probe(_ routes: [AutoRoute], _ deep: Set<String>, _ binary: URL, _ interface: String,
+                   _ verify: Bool, _ cancelled: @escaping () -> Bool) -> RouteSelection.Samples {
+            precondition(interface == "lo0" && verify && routes.count == 1)
+            let tag = routes[0].tag
+            started.signal()
+            precondition(resume.wait(timeout: .now() + 8) == .success)
+            done.signal()
+            // Even a transport that ignores cancellation must not reactivate a stale route.
+            return [tag: RouteSample(ms: 80, full: deep.contains(tag), country: routes[0].country, degraded: false)]
+        }
+
+        func waitForProbe() { precondition(started.wait(timeout: .now() + 4) == .success) }
+        func complete() {
+            resume.signal()
+            precondition(done.wait(timeout: .now() + 4) == .success)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+    }
+
+    static func main() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let source = """
+        trojan://change-me@192.0.2.1:443#JP-1
+        trojan://change-me@192.0.2.2:443#DE-1
+        """
+        let data = try SubscriptionParser.buildSingboxConfig(from: Data(source.utf8))
+        try data.write(to: path)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let binary = URL(fileURLWithPath: CommandLine.arguments[1])
+        let initial = Gate(), gate = Gate()
+        var identity: String? = "first"
+        var status = AutoStatus(title: "")
+        let session = try AutomaticConnection(profile: path, binary: binary, preferences: .init(),
+                                              policy: .only("JP"), network: { identity.map { ("lo0", $0) } },
+                                              probe: { paths, deep, binary, interface, verify, cancelled in
+            let selectedGate = paths.first?.tag == "JP-1" ? initial : gate
+            return selectedGate.probe(paths, deep, binary, interface, verify, cancelled)
+        })
+        defer { session.stop() }
+        func listening() -> Bool { LocalPort.ready(session.link.port) }
+
+        session.begin { status = $0 }
+        initial.waitForProbe()
+        session.change(to: .only("DE"))
+        // Finish the old probe before allowing the new one to complete.
+        gate.waitForProbe()
+        initial.complete()
+        precondition(status.tag == nil && !listening(), "old policy restarted")
+        gate.complete()
+        spin { status.tag == "DE-1" && listening() }
+
+        session.refresh()
+        gate.waitForProbe()
+        identity = nil
+        gate.complete()
+        spin { !listening() && status.title.contains("network") }
+        identity = "second"
+        session.refresh()
+        gate.waitForProbe()
+        gate.complete()
+        spin { status.tag == "DE-1" && listening() }
+
+        session.refresh()
+        gate.waitForProbe()
+        try Data("{}".utf8).write(to: path, options: .atomic)
+        gate.complete()
+        spin { !listening() && status.title.contains("Profile changed") }
+        try data.write(to: path, options: .atomic)
+        session.refresh()
+        gate.waitForProbe()
+        session.stop()
+        let final = status
+        gate.complete()
+        precondition(status == final && !listening(), "late completion restarted a stopped session")
+        print("Session passed: policy change, network loss and return, changed profile and late result after stop")
+    }
+}

@@ -5,6 +5,9 @@ struct RouteSample {
     let full: Bool
     let country: String?
     let degraded: Bool
+    // Partial availability and the origin of the timing sample are independent.
+    // A failed range check must not discard a valid primary measurement.
+    var secondary = false
 
     static func country(from trace: Data?) -> String? {
         guard let trace else { return nil }
@@ -22,7 +25,7 @@ struct RouteSelection {
     private(set) var current: String?
     private(set) var challenger: String?
     private var lastSwitch = -Double.infinity
-    private var history: [String: [(TimeInterval, Int)]] = [:]
+    private var history: [String: [(time: TimeInterval, ms: Int, secondary: Bool)]] = [:]
 
     init(_ policy: RoutePolicy) { self.policy = policy }
 
@@ -109,15 +112,19 @@ struct RouteSelection {
     mutating func choose(_ routes: [AutoRoute], _ samples: Samples, now: TimeInterval) -> AutoRoute? {
         let valid = eligible(routes).filter { accepts(samples[$0.tag]) }
         for route in routes {
-            guard let sample = samples[route.tag], !sample.degraded else {
+            guard let sample = samples[route.tag] else {
                 history[route.tag] = nil
                 continue
             }
-            history[route.tag] = Array(((history[route.tag] ?? []) + [(now, sample.ms)]).suffix(3))
+            var series = history[route.tag] ?? []
+            if series.last?.secondary != sample.secondary { series.removeAll() }
+            series.append((now, sample.ms, sample.secondary))
+            history[route.tag] = Array(series.suffix(3))
         }
         func median(_ route: AutoRoute) -> Int? {
-            guard let h = history[route.tag], h.count == 3, now - h[0].0 <= 190 else { return nil }
-            return h.map(\.1).sorted()[1]
+            guard let h = history[route.tag], h.count == 3, now - h[0].time <= 190,
+                  let current, samples[current]?.secondary == h[0].secondary else { return nil }
+            return h.map(\.ms).sorted()[1]
         }
         let active = valid.first { $0.tag == current }
         var pool = valid.filter { active != nil || samples[$0.tag]?.full == true }
