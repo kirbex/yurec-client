@@ -1,3 +1,4 @@
+" · checking…" = " · проверка…";
 " · partial" = " · частичная проверка";
 " · without VPN" = " · без VPN";
 "%.1f KB" = "%.1f КБ";
@@ -94,6 +95,7 @@
 "Profile: %@" = "Профиль · %@";
 "Profiles" = "Профили";
 "Quit" = "Завершить";
+"Remove profile?" = "Удалить профиль?";
 "Remove selected application" = "Удалить выбранное приложение";
 "Remove the selected profile" = "Удалить выбранный профиль";
 "Remove" = "Удалить";
@@ -121,6 +123,7 @@
 "TUN  (full VPN)" = "TUN  (весь трафик)";
 "TUN (Full VPN)" = "TUN (весь трафик)";
 "The application log file could not be opened." = "Не удалось открыть журнал приложения.";
+"The local file for “%@” will be deleted." = "Локальный файл профиля «%@» будет удалён.";
 "The log file is cleared at the start of the next session when the limit is exceeded." = "При превышении лимита журнал очистится при следующем подключении.";
 "The previous connection is still stopping. Please reconnect." = "Предыдущее подключение ещё завершается. Подключитесь повторно.";
 "The profile changed during download. Review it before updating again." = "Во время загрузки профиль изменился. Проверьте его и повторите обновление.";

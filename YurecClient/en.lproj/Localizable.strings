@@ -1,3 +1,4 @@
+" · checking…" = " · checking…";
 " · partial" = " · partial";
 " · without VPN" = " · without VPN";
 "%.1f KB" = "%.1f KB";
@@ -94,6 +95,7 @@
 "Profile: %@" = "Profile: %@";
 "Profiles" = "Profiles";
 "Quit" = "Quit";
+"Remove profile?" = "Remove profile?";
 "Remove selected application" = "Remove selected application";
 "Remove the selected profile" = "Remove the selected profile";
 "Remove" = "Remove";
@@ -121,6 +123,7 @@
 "TUN  (full VPN)" = "TUN  (full VPN)";
 "TUN (Full VPN)" = "TUN (Full VPN)";
 "The application log file could not be opened." = "The application log file could not be opened.";
+"The local file for “%@” will be deleted." = "The local file for “%@” will be deleted.";
 "The log file is cleared at the start of the next session when the limit is exceeded." = "The log file is cleared at the start of the next session when the limit is exceeded.";
 "The previous connection is still stopping. Please reconnect." = "The previous connection is still stopping. Please reconnect.";
 "The profile changed during download. Review it before updating again." = "The profile changed during download. Review it before updating again.";

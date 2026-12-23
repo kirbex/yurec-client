@@ -16,6 +16,12 @@ private final class SubscriptionFixtureProtocol: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             return
         }
+        if url.path == "/offline" {
+            let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut,
+                                userInfo: [NSLocalizedDescriptionKey: url.absoluteString])
+            client?.urlProtocol(self, didFailWithError: error)
+            return
+        }
         Self.requests.append(url)
         Self.beforeReply?()
         let reply = Self.replies[url.path] ?? Reply()
@@ -73,7 +79,21 @@ private final class SubscriptionFixtureProtocol: URLProtocol {
         try await firstProfileBecomesActive()
         try await queryValuesRemainDistinct()
         try await URLIsNotADisplayName()
-        print("Subscription import tests passed (15 scenarios, offline HTTP and isolated profiles)")
+        try await privateURLInErrors()
+        print("Subscription import tests passed (16 scenarios, offline HTTP and isolated profiles)")
+    }
+
+    private static func privateURLInErrors() async throws {
+        let f = try Fixture()
+        let url = f.url("offline?token=change-me")
+        do {
+            try await f.manager.addProfileFromSubscription(name: "", subscriptionURL: url)
+            fatalError("offline import should fail")
+        } catch {
+            expect(!error.localizedDescription.contains("change-me"), "download errors must hide subscription URLs")
+        }
+        let profile = Profile(path: f.directory.appendingPathComponent("safe.json"), name: url.absoluteString)
+        expect(profile.name == "safe", "legacy labels must not reveal a URL")
     }
 
     private static func sameHostPreservesLegacyProfile() async throws {

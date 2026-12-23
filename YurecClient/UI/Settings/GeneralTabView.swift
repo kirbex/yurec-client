@@ -32,6 +32,8 @@ struct GeneralTabView: View {
             Section("sing-box Binary") {
                 HStack {
                     TextField("Path (leave empty for auto-detect)", text: $binaryPath)
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
                         .onChange(of: binaryPath) { value in
                             ProxyManager.shared.updateBinaryPath(value)
                         }

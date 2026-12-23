@@ -18,7 +18,7 @@ class StatusMenuController: NSObject {
     private var cancellables = Set<AnyCancellable>()
 
     private let proxyManager = ProxyManager.shared
-    private let profileManager = ProfileManager.shared
+    private let profileManager: ProfileManager
 
     // MARK: - Connecting animation state
     // We track a "pending" target mode so the connecting icon shows immediately
@@ -26,7 +26,8 @@ class StatusMenuController: NSObject {
     private var pendingMode: ConnectionMode?
     private var pulseTimer: Timer?
 
-    init(statusItem: NSStatusItem) {
+    init(statusItem: NSStatusItem, profileManager: ProfileManager = .shared) {
+        self.profileManager = profileManager
         self.statusItem = statusItem
         super.init()
         setupBindings()
@@ -235,7 +236,8 @@ class StatusMenuController: NSObject {
         // Connection status label
         let statusTitle: String
         if let status = proxyManager.automaticStatus {
-            statusTitle = status.title
+            let checking = status.checking && status.tag != nil ? String(localized: " · checking…") : ""
+            statusTitle = status.title + checking
         } else if proxyManager.isRunning, let mode = proxyManager.currentMode {
             statusTitle = String(format: String(localized: "Connected · %@"), mode.displayName)
         } else {
@@ -293,9 +295,10 @@ class StatusMenuController: NSObject {
 
         // Version info
         let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
         let sbVersion = proxyManager.singBoxVersion
         let sbPart = sbVersion.isEmpty ? String(localized: "sing-box: not found") : "sing-box \(sbVersion)"
-        let versionTitle = "YurecClient \(appVersion)  ·  \(sbPart)"
+        let versionTitle = "YurecClient \(appVersion) (\(build))  ·  \(sbPart)"
         let versionItem = NSMenuItem(title: versionTitle, action: nil, keyEquivalent: "")
         versionItem.isEnabled = false
         menu.addItem(versionItem)

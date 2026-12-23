@@ -4,7 +4,6 @@
 
 - Subscriptions on the same host now use independent files and display names. Update preserves edits made during download and the settings panel hides the full URL.
 - Subscription imports now handle wrapped Base64 and keep proxy labels distinct from the generated selector, direct and block outbounds.
-
 - Added Russian menus, settings, route status and messages with an English fallback.
 
 ### Profiles
@@ -12,7 +11,7 @@
 - Renaming a profile preserves its file, settings and subscription. Folder import skips existing files.
 - Keep profile actions visible with independent scrolling for profiles and applications.
 - Display the host only, hide subscription input and do not show URLSession error details.
-- Validate ports and prevent removal of a connected profile.
+- Validate ports, confirm file deletion and prevent removal of a connected profile.
 
 ### Manual routes
 

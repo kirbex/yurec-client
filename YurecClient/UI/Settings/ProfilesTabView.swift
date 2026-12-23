@@ -330,9 +330,15 @@ struct ProfilesTabView: View {
 
     private func removeSelected() {
         guard let profile = selectedProfile, !selectedIsConnected, profile.id != refreshingProfileID else { return }
+        let confirm = NSAlert()
+        confirm.messageText = String(localized: "Remove profile?")
+        confirm.informativeText = String(format: String(localized: "The local file for “%@” will be deleted."), profile.name)
+        confirm.addButton(withTitle: String(localized: "Cancel"))
+        confirm.addButton(withTitle: String(localized: "Remove")).hasDestructiveAction = true
+        guard confirm.runModal() == .alertSecondButtonReturn,
+              selectedProfile?.id == profile.id, !selectedIsConnected, profile.id != refreshingProfileID else { return }
         do {
             try profileManager.removeProfile(profile)
-            RoutePreferences().save(profile.path)
             selectedProfileID = profileManager.activeProfile?.id
         } catch { present(error) }
     }
