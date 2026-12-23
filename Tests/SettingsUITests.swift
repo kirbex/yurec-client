@@ -41,6 +41,17 @@ import SwiftUI
         precondition(item.menu!.item(withTitle: ru ? "Профили" : "Profiles") != nil)
         func manual() -> NSMenu { item.menu!.item(withTitle: ru ? "Маршрут" : "Route")!.submenu! }
         let auto = item.menu!.items.first{$0.title.hasPrefix(ru ? "Автовыбор" : "Automatic routes")}!.submenu!
+        let response = RouteSample(ms: 324, full: true, country: "JP", degraded: false)
+        var quality = RouteQuality()
+        quality.record(response, policy: .only("JP"))
+        let metrics = RouteMetrics(ping: .measured(ms: 31, replies: 3), response: response, quality: quality)
+        let measured = AutoStatus(title: "Example", tag: "JP-1", metrics: metrics)
+        let panel = AutomaticRouteMenu.make(profile: profile.path, running: true, status: measured,
+                                             update: { _ in }, refresh: {}).submenu!
+        let expected = ru ? ["Пинг до входного сервера · 31 мс", "Отклик · 324 мс · Cloudflare",
+                             "Качество · без сбоев 1 из 1"]
+                          : ["Ping to entry · 31 ms", "Response · 324 ms · Cloudflare", "Quality · 1/1 clean checks"]
+        precondition(expected.allSatisfy { panel.item(withTitle: $0)?.toolTip != nil })
         precondition(manual().items.count == 4)
         precondition(auto.items.allSatisfy { $0.submenu == nil })
         precondition(manual().items.last?.title == (ru ? "direct · без VPN" : "direct · without VPN"))

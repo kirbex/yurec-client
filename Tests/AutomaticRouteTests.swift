@@ -34,6 +34,26 @@ private enum AutomaticRouteTests {
         precondition(RouteSample.country(from: Data("loc=TJ\n".utf8)) == "TJ")
         precondition(RouteSample.country(from: Data("loc=TJ\nloc=JP\n".utf8)) == nil)
         precondition(RouteSample.country(from: Data("loc=??\n".utf8)) == nil)
+        // A ping is display-only, uses numeric addresses and requires no DNS
+        // or external host. Exercise the actual unprivileged datagram sockets.
+        precondition(EntryPing.summarize([]) == .noReply)
+        precondition(EntryPing.summarize([40, 1000, 30]) == .measured(ms: 40, replies: 3))
+        precondition(EntryPing.summarize([10, 21]) == .measured(ms: 16, replies: 2))
+        precondition(EntryPing.measure("node.example.test", "lo0", { false }) == .unavailable)
+        precondition(EntryPing.measure("127.0.0.1", "lo0", { true }) == .unavailable)
+        for address in ["127.0.0.1", "::1"] {
+            guard case .measured(_, 3) = EntryPing.measure(address, "lo0", { false })
+            else { preconditionFailure("Missing loopback ICMP replies") }
+        }
+        var quality = RouteQuality()
+        quality.record(nil, policy: .only("TJ"))
+        quality.record(sample(300, "TJ"), policy: .only("TJ"))
+        quality.record(sample(40, "DE"), policy: .only("TJ"))
+        quality.record(RouteSample(ms: 220, full: true, country: "TJ", degraded: true), policy: .only("TJ"))
+        precondition(quality.total == 4 && quality.clean == 1)
+        for _ in 0..<7 { quality.record(sample(42), policy: .failover) }
+        precondition(quality.total == 10 && quality.clean == 8)
+        print("Passed: median, IPv4/IPv6 loopback ping, no DNS, quality and 10-attempt window")
         let data = try fixture()
         guard let catalog = RouteCatalog(data) else { fatalError("no catalog") }
         let nodes = catalog.routes

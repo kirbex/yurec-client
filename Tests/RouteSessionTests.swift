@@ -54,6 +54,9 @@ private enum RouteSessionTests {
                                               probe: { paths, deep, binary, interface, verify, cancelled in
             let selectedGate = paths.first?.tag == "JP-1" ? initial : gate
             return selectedGate.probe(paths, deep, binary, interface, verify, cancelled)
+        }, ping: { _, interface, _ in
+            precondition(interface == "lo0")
+            return .noReply
         })
         defer { session.stop() }
         func listening() -> Bool { LocalPort.ready(session.link.port) }
@@ -79,6 +82,15 @@ private enum RouteSessionTests {
         spin { status.tag == "DE-1" && listening() }
 
         precondition(firstActivation == 1)
+        spin { status.metrics?.ping == .noReply }
+        precondition(session.readySupervisor != nil && status.metrics?.quality.total == 1)
+        precondition(status.metrics?.quality.clean == 1 && status.metrics?.response.ms == 80)
+        precondition(status.details.isEmpty && status.title.contains("response 80 ms"))
+        session.refresh()
+        gate.waitForProbe()
+        gate.complete()
+        spin { status.metrics?.quality.total == 2 }
+
         let preferences = RoutePreferences(policy: .only("DE"))
         let owner = session.readySupervisor!
         precondition(session.reusableSupervisor(binary: binary, preferences: preferences,
@@ -111,6 +123,7 @@ private enum RouteSessionTests {
 
         let changed = try SubscriptionParser.buildSingboxConfig(from:
             Data(source.replacingOccurrences(of: "DE-1", with: "DE-2").utf8))
+        precondition(status.metrics?.quality.total == 1, "quality from previous network")
         precondition(session.pauseForModeSwitch(binary: binary, preferences: preferences) != nil)
         identity = "third"
         precondition(session.reusableSupervisor(binary: binary, preferences: preferences) == nil)

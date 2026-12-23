@@ -1,6 +1,6 @@
 import Foundation
 
-struct RouteSample {
+struct RouteSample: Equatable {
     let ms: Int
     let full: Bool
     let country: String?
@@ -15,6 +15,24 @@ struct RouteSample {
             .filter { $0.hasPrefix("loc=") }.map { String($0.dropFirst(4)) }
         guard matches.count == 1, RouteCountry.regions.contains(matches[0]) else { return nil }
         return matches[0]
+    }
+}
+
+/// Only scheduled attempts count. Keep failed attempts even when an immediate
+/// retry succeeds. A partial response still works for routing, but is not clean.
+struct RouteQuality: Equatable {
+    private var outcomes: [Bool] = []
+    var total: Int { outcomes.count }
+    var clean: Int { outcomes.filter { $0 }.count }
+
+    mutating func record(_ sample: RouteSample?, policy: RoutePolicy) {
+        let passed: Bool
+        if let sample, !sample.degraded {
+            if case .only(let code) = policy { passed = sample.country == code }
+            else { passed = true }
+        } else { passed = false }
+        outcomes.append(passed)
+        if outcomes.count > 10 { outcomes.removeFirst() }
     }
 }
 

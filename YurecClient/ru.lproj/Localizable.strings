@@ -155,3 +155,17 @@
 "sing-box Binary" = "Исполняемый файл sing-box";
 "sing-box could not be launched." = "Не удалось запустить sing-box.";
 "sing-box: not found" = "sing-box не найден";
+"response %d ms" = "отклик %d мс";
+"Measuring…" = "Измеряем…";
+"Unavailable" = "Недоступно";
+"No ICMP reply" = "Нет ответа ICMP";
+"<1 ms" = "<1 мс";
+"%d ms" = "%d мс";
+" · %d/3 replies" = " · ответов %d/3";
+"Ping to entry · %@" = "Пинг до входного сервера · %@";
+"Median of up to three ICMP replies from the first server. Requires a numeric server address." = "Медиана времени ответов на три ICMP-запроса до первого сервера. Для замера нужен IP-адрес в профиле.";
+"Response · %d ms · %@" = "Отклик · %d мс · %@";
+"Time to the first byte over the full route, including HTTPS setup." = "Время до первого байта от сайта через весь маршрут, включая установку HTTPS-соединения.";
+"Quality · %d/%d clean checks" = "Качество · без сбоев %d из %d";
+"Last 10 attempts on this route. Failed or partial downloads and failed strict country checks count against quality." = "Последние 10 попыток на этом маршруте. Учитываем ошибки загрузки, частичные сбои и неподтверждённую страну в строгом режиме.";
+"Other routes · response time" = "Отклик других маршрутов";

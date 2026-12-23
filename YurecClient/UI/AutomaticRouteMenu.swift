@@ -15,6 +15,21 @@ enum AutomaticRouteMenu {
         return row
     }
 
+    static let pingRow = NSUserInterfaceItemIdentifier("automatic.entryPing")
+
+    static func pingTitle(_ ping: EntryPing) -> String {
+        let value: String
+        switch ping {
+        case .measuring: value = String(localized: "Measuring…")
+        case .unavailable: value = String(localized: "Unavailable")
+        case .noReply: value = String(localized: "No ICMP reply")
+        case .measured(let ms, let replies):
+            let time = ms == 0 ? String(localized: "<1 ms") : String(format: String(localized: "%d ms"), ms)
+            value = replies == 3 ? time : time + String(format: String(localized: " · %d/3 replies"), replies)
+        }
+        return String(format: String(localized: "Ping to entry · %@"), value)
+    }
+
     static func make(profile: URL, running: Bool, status: AutoStatus?,
                      update: @escaping (RoutePreferences) -> Void,
                      refresh: @escaping () -> Void) -> NSMenuItem {
@@ -25,10 +40,13 @@ enum AutomaticRouteMenu {
         let root = NSMenuItem(title: String(localized: "Automatic routes · ") + (policy?.title ?? String(localized: "Off")), action: nil, keyEquivalent: "")
         root.submenu = options
         let live = status != nil
-        func note(_ text: String) {
+        @discardableResult
+        func note(_ text: String, hint: String? = nil) -> NSMenuItem {
             let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
             item.isEnabled = false
+            item.toolTip = hint
             options.addItem(item)
+            return item
         }
 
         let manual = item(String(localized: "Profile default"), enabled: !running) {
@@ -73,9 +91,22 @@ enum AutomaticRouteMenu {
         note(String(localized: "Checks about once a minute · IP may change"))
         if let status {
             options.addItem(.separator())
-            note(status.title)
+            note(status.tag ?? status.title)
+            if let metrics = status.metrics {
+                note(pingTitle(metrics.ping), hint: String(localized: "Median of up to three ICMP replies from the first server. Requires a numeric server address."))
+                    .identifier = pingRow
+                let source = metrics.response.secondary ? "OVH" : "Cloudflare"
+                note(String(format: String(localized: "Response · %d ms · %@"), metrics.response.ms, source),
+                     hint: String(localized: "Time to the first byte over the full route, including HTTPS setup."))
+                note(String(format: String(localized: "Quality · %d/%d clean checks"), metrics.quality.clean, metrics.quality.total),
+                     hint: String(localized: "Last 10 attempts on this route. Failed or partial downloads and failed strict country checks count against quality."))
+            }
             options.addItem(item(status.checking ? String(localized: "Checking…") : String(localized: "Check now"), enabled: !status.checking, action: refresh))
-            for line in status.details { note(line) }
+            if !status.details.isEmpty {
+                options.addItem(.separator())
+                note(String(localized: "Other routes · response time"))
+                for line in status.details { note(line) }
+            }
         }
         return root
     }

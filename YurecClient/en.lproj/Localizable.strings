@@ -155,3 +155,17 @@
 "sing-box Binary" = "sing-box Binary";
 "sing-box could not be launched." = "sing-box could not be launched.";
 "sing-box: not found" = "sing-box: not found";
+"response %d ms" = "response %d ms";
+"Measuring…" = "Measuring…";
+"Unavailable" = "Unavailable";
+"No ICMP reply" = "No ICMP reply";
+"<1 ms" = "<1 ms";
+"%d ms" = "%d ms";
+" · %d/3 replies" = " · %d/3 replies";
+"Ping to entry · %@" = "Ping to entry · %@";
+"Median of up to three ICMP replies from the first server. Requires a numeric server address." = "Median of up to three ICMP replies from the first server. Requires a numeric server address.";
+"Response · %d ms · %@" = "Response · %d ms · %@";
+"Time to the first byte over the full route, including HTTPS setup." = "Time to the first byte over the full route, including HTTPS setup.";
+"Quality · %d/%d clean checks" = "Quality · %d/%d clean checks";
+"Last 10 attempts on this route. Failed or partial downloads and failed strict country checks count against quality." = "Last 10 attempts on this route. Failed or partial downloads and failed strict country checks count against quality.";
+"Other routes · response time" = "Other routes · response time";

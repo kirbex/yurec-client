@@ -268,3 +268,94 @@ struct RouteProbe {
         }
     }
 }
+/// Display-only ICMP round trips to the selected ingress, never to the local
+/// SOCKS listener. Use unprivileged datagrams, no system DNS, no subprocess
+/// arguments containing the server address and no fallback to another interface.
+enum EntryPing: Equatable {
+    case measuring, unavailable, noReply
+    case measured(ms: Int, replies: Int)
+
+    static func summarize(_ times: [Double]) -> Self {
+        guard !times.isEmpty else { return .noReply }
+        let sorted = times.sorted()
+        let middle = (sorted[(times.count - 1) / 2] + sorted[times.count / 2]) / 2
+        return .measured(ms: Int(middle.rounded()), replies: times.count)
+    }
+
+    static func measure(_ server: String, _ interface: String, _ cancelled: () -> Bool) -> Self {
+        var index = if_nametoindex(interface)
+        guard index != 0, !server.utf8.contains(0), !cancelled() else { return .unavailable }
+        var ipv4 = in_addr(), ipv6 = in6_addr()
+        let v4 = inet_pton(AF_INET, server, &ipv4) == 1
+        guard v4 || inet_pton(AF_INET6, server, &ipv6) == 1 else { return .unavailable }
+        let fd = socket(v4 ? AF_INET : AF_INET6, SOCK_DGRAM, v4 ? IPPROTO_ICMP : IPPROTO_ICMPV6)
+        guard fd >= 0 else { return .unavailable }
+        defer { Darwin.close(fd) }
+        guard setsockopt(fd, v4 ? IPPROTO_IP : IPPROTO_IPV6, v4 ? IP_BOUND_IF : IPV6_BOUND_IF,
+                         &index, socklen_t(MemoryLayout.size(ofValue: index))) == 0,
+              fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { return .unavailable }
+        func connectPeer<T>(_ peer: inout T) -> Bool {
+            withUnsafePointer(to: &peer) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.connect(fd, $0, socklen_t(MemoryLayout<T>.size)) == 0
+                }
+            }
+        }
+        if v4 {
+            var peer = sockaddr_in()
+            peer.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            peer.sin_family = sa_family_t(AF_INET)
+            peer.sin_addr = ipv4
+            guard connectPeer(&peer) else { return .unavailable }
+        } else {
+            var peer = sockaddr_in6()
+            peer.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+            peer.sin6_family = sa_family_t(AF_INET6)
+            peer.sin6_addr = ipv6
+            guard connectPeer(&peer) else { return .unavailable }
+        }
+
+        // Match identifier, sequence and a per-round nonce. Darwin supplies the
+        // IPv6 checksum and returns a leading IP header only for IPv4.
+        let id = UInt16.random(in: 1...UInt16.max)
+        var nonce = UUID().uuid
+        let payload = withUnsafeBytes(of: &nonce) { Array($0) }
+        var times = [Double]()
+        var reply = [UInt8](repeating: 0, count: 128)
+        for sequence in UInt8(0)..<3 {
+            if cancelled() { return .unavailable }
+            var packet: [UInt8] = [v4 ? 8 : 128, 0, 0, 0, UInt8(id >> 8), UInt8(id & 255), 0, sequence]
+            packet += payload
+            if v4 {
+                var sum = 0
+                for i in stride(from: 0, to: packet.count, by: 2) {
+                    sum += Int(packet[i]) << 8 | Int(packet[i + 1])
+                }
+                while sum > 65535 { sum = (sum & 65535) + (sum >> 16) }
+                packet[2] = UInt8(truncatingIfNeeded: ~sum >> 8)
+                packet[3] = UInt8(truncatingIfNeeded: ~sum)
+            }
+            let start = DispatchTime.now().uptimeNanoseconds
+            guard Darwin.send(fd, packet, packet.count, 0) == packet.count else {
+                return times.isEmpty ? .unavailable : summarize(times)
+            }
+            var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            while !cancelled(), DispatchTime.now().uptimeNanoseconds - start < 700_000_000 {
+                let ready = poll(&event, 1, 50)
+                if ready == 0 { continue }
+                if ready < 0 || event.revents & Int16(POLLIN) == 0 { break }
+                let length = recv(fd, &reply, reply.count, 0)
+                let elapsed = DispatchTime.now().uptimeNanoseconds - start
+                guard length >= packet.count else { continue }
+                let offset = v4 ? Int(reply[0] & 15) * 4 : 0
+                guard (!v4 || (reply[0] >> 4 == 4 && offset >= 20)),
+                      length == offset + packet.count, reply[offset] == (v4 ? 0 : 129),
+                      reply[offset + 1] == 0, reply[(offset + 4)..<length].elementsEqual(packet.dropFirst(4))
+                else { continue }
+                times.append(Double(elapsed) / 1_000_000)
+                break
+            }
+        }
+        return summarize(times)
+    }
+}

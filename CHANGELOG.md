@@ -21,6 +21,9 @@
 
 ### Automatic routes
 
+- Show entry ICMP ping, full-route HTTPS response time and clean checks
+  out of the last ten attempts. Ping runs in the background for numeric
+  addresses only and never influences route selection.
 - Keep the same recently verified route across direct TUN and SOCKS5 switches.
   Recheck on a fresh connection or when the previous result is no longer usable.
   Refresh the open status menu when connection preparation finishes.

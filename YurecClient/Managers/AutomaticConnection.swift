@@ -2,9 +2,16 @@ import Foundation
 import Darwin
 import SystemConfiguration
 
+struct RouteMetrics: Equatable {
+    var ping: EntryPing = .measuring
+    let response: RouteSample
+    let quality: RouteQuality
+}
+
 struct AutoStatus: Equatable {
     let title: String
     var tag: String?
+    var metrics: RouteMetrics?
     var details: [String] = []
     var checking = false
     var measuredCountries: [String: String] = [:]
@@ -19,6 +26,10 @@ final class AutomaticConnection {
     typealias Network = () -> (String, String)?
     typealias Probe = ([AutoRoute], Set<String>, URL, String, Bool, @escaping () -> Bool) -> RouteSelection.Samples
     private let currentNetwork: Network
+    typealias Ping = (String, String, () -> Bool) -> EntryPing
+    private let ping: Ping
+    private var pingToken: BlockOperation?
+    private var quality: [String: RouteQuality] = [:]
     private let probe: Probe
     private let binary: URL
     private var source: Data
@@ -41,7 +52,9 @@ final class AutomaticConnection {
 
     init(profile: URL, binary: URL, preferences: RoutePreferences, policy: RoutePolicy,
          network: @escaping Network = AutomaticConnection.physicalNetwork,
-         probe: @escaping Probe = RouteProbe.run) throws {
+         probe: @escaping Probe = RouteProbe.run,
+         ping: @escaping Ping = EntryPing.measure) throws {
+        self.ping = ping
         self.currentNetwork = network
         self.probe = probe
         self.profile = profile
@@ -147,6 +160,9 @@ final class AutomaticConnection {
 
     private func reset() {
         verifiedSince = nil
+        pingToken?.cancel()
+        pingToken = nil
+        quality.removeAll()
         pending?.cancel()
         pending = nil
         worker?.stop()
@@ -203,6 +219,7 @@ final class AutomaticConnection {
         turn += 1
         next = Date().addingTimeInterval(Double.random(in: 57...63))
         state.checking = true
+        let history = quality
         let started = ContinuousClock.now
         let token = BlockOperation()
         pending = token
@@ -212,9 +229,14 @@ final class AutomaticConnection {
             case .only, .prefer: verifyCountry = true
             default: verifyCountry = false
             }
+            var updated = history
             let samples = plan.measure(snapshot, deep: deep, turn: round, check: { batch, large in
-                measure(batch, force ? Set(batch.map(\.tag)) : large, core, interface,
-                        verifyCountry, { token.isCancelled })
+                let results = measure(batch, force ? Set(batch.map(\.tag)) : large, core, interface,
+                                      verifyCountry, { token.isCancelled })
+                for route in batch {
+                    updated[route.tag, default: RouteQuality()].record(results[route.tag], policy: plan.policy)
+                }
+                return results
             }, retry: {
                 for _ in 0..<50 {
                     if token.isCancelled { return false }
@@ -230,6 +252,7 @@ final class AutomaticConnection {
                                             measuredCountries: self.state.measuredCountries)
                 }
             })
+            let completed = updated
             DispatchQueue.main.async { [weak self] in
                 guard let self, !token.isCancelled, self.timer != nil else { return }
                 self.pending = nil
@@ -240,6 +263,7 @@ final class AutomaticConnection {
                     return
                 }
                 if deep { self.lastDeep = Date() }
+                self.quality = completed
                 self.verifiedSince = started
                 self.apply(samples, interface: interface)
             }
@@ -249,6 +273,8 @@ final class AutomaticConnection {
     private func apply(_ samples: RouteSelection.Samples, interface: String) {
         var measured = state.measuredCountries
         var details = [String]()
+        pingToken?.cancel()
+        pingToken = nil
         for index in routes.indices {
             let tag = routes[index].tag
             guard let result = samples[tag] else { continue }
@@ -256,12 +282,17 @@ final class AutomaticConnection {
                 measured[tag] = country
                 routes[index].observedCountry = country
             }
-            let label = result.country.map { " · " + $0 } ?? ""
-            let quality = result.degraded ? String(localized: " · partial") : ""
-            details.append("\(tag)\(label) · \(result.ms) \(String(localized: "ms"))\(quality)")
         }
         let previous = choice.current
-        guard let chosen = choice.choose(routes, samples, now: ProcessInfo.processInfo.systemUptime) else {
+        let selected = choice.choose(routes, samples, now: ProcessInfo.processInfo.systemUptime)
+        for route in routes where route.tag != selected?.tag {
+            guard let result = samples[route.tag] else { continue }
+            let country = result.country.map { " · " + $0 } ?? ""
+            let source = result.secondary ? " · OVH" : ""
+            let partial = result.degraded ? String(localized: " · partial") : ""
+            details.append("\(route.tag)\(country) · \(result.ms) \(String(localized: "ms"))\(source)\(partial)")
+        }
+        guard let chosen = selected, let sample = samples[chosen.tag] else {
             worker?.stop()
             worker = nil
             state = AutoStatus(title: String(localized: "No verified route · retrying"), details: details, measuredCountries: measured)
@@ -279,7 +310,22 @@ final class AutomaticConnection {
                 return
             }
         }
-        let delay = samples[chosen.tag].map { " · \($0.ms) \(String(localized: "ms"))" } ?? ""
-        state = AutoStatus(title: chosen.tag + delay, tag: chosen.tag, details: details, measuredCountries: measured)
+        let response = String(format: String(localized: "response %d ms"), sample.ms)
+        let metrics = RouteMetrics(response: sample, quality: quality[chosen.tag] ?? RouteQuality())
+        state = AutoStatus(title: chosen.tag + " · " + response, tag: chosen.tag, metrics: metrics,
+                           details: details, measuredCountries: measured)
+        // The status callback may synchronously fail activation and stop us.
+        guard timer != nil, let server = chosen.outbound["server"] as? String else { return }
+        let token = BlockOperation(), check = ping
+        pingToken = token
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let result = check(server, interface, { token.isCancelled })
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !token.isCancelled, self.pingToken === token,
+                      self.state.tag == chosen.tag, self.readySupervisor != nil else { return }
+                self.pingToken = nil
+                self.state.metrics?.ping = result
+            }
+        }
     }
 }

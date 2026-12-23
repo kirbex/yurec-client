@@ -331,6 +331,12 @@ class StatusMenuController: NSObject {
         quitItem.target = self
         menu.addItem(quitItem)
 
+        // A ping result can arrive while AppKit is tracking the submenu.
+        if let ping = proxyManager.automaticStatus?.metrics?.ping,
+           let row = statusItem.menu?.items.compactMap(\.submenu).flatMap(\.items)
+               .first(where: { $0.identifier == AutomaticRouteMenu.pingRow }) {
+            row.title = AutomaticRouteMenu.pingTitle(ping)
+        }
         // AppKit continues tracking the original menu while it is open.
         // Update that instance during startup, including the final transition
         // from "Cancel connection" to "Disconnect" or a failed start.
