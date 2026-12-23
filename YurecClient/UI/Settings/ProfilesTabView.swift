@@ -2,14 +2,23 @@ import SwiftUI
 import AppKit
 
 struct ProfilesTabView: View {
-    @ObservedObject private var profileManager = ProfileManager.shared
+    @ObservedObject private var profileManager: ProfileManager
+    @ObservedObject private var proxy = ProxyManager.shared
+
+    init(profileManager: ProfileManager = .shared) {
+        self.profileManager = profileManager
+    }
+
     @ObservedObject private var routingStore = AppRoutingStore.shared
     @State private var selectedProfileID: UUID?
+    @State private var profileToRename: Profile?
     @State private var showNewProfileSheet = false
     @State private var showAddSubscriptionSheet = false
     @State private var refreshingProfileID: UUID?
     @State private var errorMessage: String?
     @State private var showError = false
+    @State private var importResultMessage = ""
+    @State private var showImportResult = false
     @State private var socks5PortText: String = ""
     // Per-profile app routing state
     @State private var profileOverride: Bool = false
@@ -19,35 +28,42 @@ struct ProfilesTabView: View {
         profileManager.profiles.first(where: { $0.id == selectedProfileID })
     }
 
+    private var selectedIsConnected: Bool {
+        guard let profile = selectedProfile else { return false }
+        return proxy.isRunning && proxy.currentProfilePath == profile.path.path
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Profile list
-            List(profileManager.profiles, selection: $selectedProfileID) { profile in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(profile.name).font(.body)
-                    Text(profile.path.path).font(.caption).foregroundColor(.secondary)
+            // The profile list and application list scroll independently. Keep actions
+            // outside both lists, regardless of how many items the profile inherits.
+            GeometryReader { space in
+                HStack(alignment: .top, spacing: 16) {
+                    profileList
+                        .frame(width: min(320, max(194, space.size.width * 0.33)))
+                    if let profile = selectedProfile {
+                        if space.size.height < 330 {
+                            ScrollView {
+                                profileSettings(for: profile).frame(minHeight: 370)
+                            }
+                        } else {
+                            profileSettings(for: profile)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        }
+                    } else {
+                        Text("Choose a profile or add a subscription.")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
-                .tag(profile.id)
             }
-            .frame(minHeight: 120)
-            .border(Color(NSColor.separatorColor))
-            .onChange(of: selectedProfileID) { _ in loadSettingsForSelected() }
-
-            // Per-profile settings
-            if let profile = selectedProfile {
-                Divider()
-                profileSettings(for: profile)
-            }
-
-            // Bottom toolbar
-            HStack(spacing: 8) {
-                Button("Add...") { pickFile() }
-                Button("Add from URL...") { showAddSubscriptionSheet = true }
-                Button("Remove") { removeSelected() }
-                    .disabled(selectedProfileID == nil || selectedProfileID == refreshingProfileID)
-                Button("Open in Editor") { openSelected() }.disabled(selectedProfileID == nil)
-                Spacer()
-                Button("New Profile...") { showNewProfileSheet = true }
+            Divider()
+            toolbar
+        }
+        .padding(12)
+        .sheet(item: $profileToRename) { profile in
+            RenameProfileSheet(profile: profile) { name in
+                try profileManager.renameProfile(profile, to: name)
             }
         }
         .sheet(isPresented: $showNewProfileSheet) {
@@ -63,6 +79,72 @@ struct ProfilesTabView: View {
         .alert("Error", isPresented: $showError, presenting: errorMessage) { _ in
             Button("OK") {}
         } message: { msg in Text(msg) }
+        .alert("Import Profiles", isPresented: $showImportResult) {
+            Button("OK") {}
+        } message: {
+            Text(importResultMessage)
+        }
+    }
+
+    private var profileList: some View {
+        List(profileManager.profiles, selection: $selectedProfileID) { profile in
+            HStack(spacing: 10) {
+                let host = profileManager.subscriptionURL(for: profile)?.host
+                Image(systemName: host == nil ? "doc.text" : "link")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(profile.name).font(.body).lineLimit(1)
+                    Text(verbatim: host ?? profile.path.lastPathComponent)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                Spacer()
+                if profileManager.activeProfile?.id == profile.id {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.tint)
+                        .accessibilityLabel("Active")
+                }
+            }
+            .help(profile.name)
+            .tag(profile.id)
+        }
+        .listStyle(.inset)
+        .scrollIndicators(.visible)
+        .accessibilityIdentifier("profiles.list")
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor)))
+        .onAppear {
+            if selectedProfileID == nil { selectedProfileID = profileManager.activeProfile?.id }
+        }
+        .onChange(of: profileManager.profiles.map(\.id)) { ids in
+            if selectedProfileID.map({ !ids.contains($0) }) ?? true {
+                selectedProfileID = profileManager.activeProfile?.id ?? ids.first
+            }
+        }
+        .onChange(of: selectedProfileID) { _ in loadSettingsForSelected() }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 8) {
+            Button("Add from URL...") { showAddSubscriptionSheet = true }
+                .accessibilityIdentifier("profiles.add")
+            Menu("Add Other") {
+                Button("Add JSON File...") { pickFile() }
+                Button("Import Folder...") { importFolder() }
+                Button("New Profile...") { showNewProfileSheet = true }
+            }
+            .fixedSize()
+            Spacer()
+            Button("Remove") { removeSelected() }
+                .disabled(selectedProfile == nil || selectedProfileID == refreshingProfileID || selectedIsConnected)
+                .help(selectedIsConnected ? "Disconnect this profile before removing it." : "Remove the selected profile")
+                .accessibilityIdentifier("profiles.remove")
+            Button("Open in Editor") { openSelected() }
+                .disabled(selectedProfileID == nil)
+                .accessibilityIdentifier("profiles.editor")
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: - Per-profile settings panel
@@ -72,17 +154,23 @@ struct ProfilesTabView: View {
         VStack(alignment: .leading, spacing: 12) {
             // Port
             VStack(alignment: .leading, spacing: 4) {
-                Text("Settings for \"\(profile.name)\"")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+                HStack {
+                    Text(verbatim: profile.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(profile.name)
+                    Spacer()
+                    Button("Rename...") { profileToRename = profile }
+                        .accessibilityIdentifier("profiles.rename")
+                        .controlSize(.small)
+                        .disabled(refreshingProfileID != nil)
+                }
                 HStack(spacing: 8) {
                     Text("SOCKS5 Port:")
                     TextField("2080", text: $socks5PortText)
                         .frame(width: 70)
                         .onSubmit { savePort() }
-                    Text("(used in SOCKS5 mode)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
                 }
             }
 
@@ -118,6 +206,7 @@ struct ProfilesTabView: View {
                         .frame(width: 50, height: 20)
                 } else {
                     Button("Update") { refreshSubscription(profile) }
+                        .accessibilityIdentifier("profiles.refresh")
                         .controlSize(.small)
                         .disabled(refreshingProfileID != nil)
                 }
@@ -141,17 +230,20 @@ struct ProfilesTabView: View {
                     }
                 }
                 Spacer()
-                Toggle("Override global", isOn: $profileOverride)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .onChange(of: profileOverride) { value in
+                Toggle("Override global", isOn: Binding(
+                    get: { profileOverride },
+                    set: { value in
+                        // Loading another profile must not seed an intentionally empty list.
+                        profileOverride = value
                         routingStore.setOverridesGlobal(value, for: profile)
                         if value && profileEntries.isEmpty {
-                            // Seed profile list with current global entries as a starting point
                             profileEntries = routingStore.globalEntries
                             routingStore.setEntries(profileEntries, for: profile)
                         }
                     }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
             }
 
             if profileOverride {
@@ -167,7 +259,12 @@ struct ProfilesTabView: View {
                 .frame(minHeight: 80)
             } else {
                 // Read-only view of inherited global list
-                inheritedGlobalView
+                ScrollView {
+                    inheritedGlobalView
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.visible)
+                .accessibilityIdentifier("profiles.inheritedApps")
             }
 
             reconnectNoteIfNeeded
@@ -184,14 +281,15 @@ struct ProfilesTabView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         } else {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(globals) { entry in
                     HStack(spacing: 8) {
                         Image(nsImage: entry.icon(size: 16))
                             .resizable().frame(width: 16, height: 16)
-                        Text(entry.displayName).font(.callout)
+                        Text(entry.displayName).font(.callout).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Text("inherited")
+                            .fixedSize()
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 5)
@@ -215,7 +313,6 @@ struct ProfilesTabView: View {
 
     @ViewBuilder
     private var reconnectNoteIfNeeded: some View {
-        let proxy = ProxyManager.shared
         if proxy.isRunning, case .socks5 = proxy.currentMode {
             Label("Changes take effect after reconnecting SOCKS5.", systemImage: "info.circle")
                 .font(.caption)
@@ -237,11 +334,25 @@ struct ProfilesTabView: View {
     }
 
     private func removeSelected() {
-        guard let profile = selectedProfile else { return }
+        guard let profile = selectedProfile, !selectedIsConnected, profile.id != refreshingProfileID else { return }
         do {
             try profileManager.removeProfile(profile)
             RoutePreferences().save(profile.path)
-            selectedProfileID = nil
+            selectedProfileID = profileManager.activeProfile?.id
+        } catch { present(error) }
+    }
+
+    private func importFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let summary = try profileManager.importProfiles(from: url)
+            importResultMessage = String(format: String(localized: "Imported %d profiles. Skipped %d existing files."),
+                                         summary.imported, summary.skipped)
+            showImportResult = true
         } catch { present(error) }
     }
 
@@ -298,8 +409,13 @@ struct ProfilesTabView: View {
     }
 
     private func savePort() {
-        guard let profile = selectedProfile,
-              let port = Int(socks5PortText), port > 0, port < 65536 else { return }
+        guard let profile = selectedProfile else { return }
+        guard let port = Int(socks5PortText), (1024...65_535).contains(port) else {
+            socks5PortText = "\(profileManager.socks5Port(for: profile))"
+            errorMessage = "Choose a SOCKS5 port between 1024 and 65535."
+            showError = true
+            return
+        }
         profileManager.setSocks5Port(port, for: profile)
     }
 
@@ -309,6 +425,53 @@ struct ProfilesTabView: View {
         let new = pickAppsForRouting(existing: profileEntries)
         profileEntries.append(contentsOf: new)
         routingStore.setEntries(profileEntries, for: profile)
+    }
+}
+
+// MARK: - Rename Profile Sheet
+
+struct RenameProfileSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var errorMessage: String?
+    private let onRename: (String) throws -> Void
+
+    init(profile: Profile, onRename: @escaping (String) throws -> Void) {
+        _name = State(initialValue: profile.name)
+        self.onRename = onRename
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Rename Profile").font(.headline)
+            TextField("Profile name", text: $name)
+                .onSubmit { save() }
+            Text("Only the display name changes. The subscription, settings and current connection stay the same.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let errorMessage {
+                Text(errorMessage).font(.caption).foregroundColor(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") { save() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
+    }
+
+    private func save() {
+        do {
+            try onRename(name)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 }
 

@@ -14,6 +14,7 @@ class ProxyManager: ObservableObject {
     @Published private(set) var automaticStatus: AutoStatus?
     private(set) var automatic: AutomaticConnection?
 
+    private(set) var currentProfilePath: String?
     private var runningPID: Int32?
     private var runningProcess: Process?  // strong ref so process isn't deallocated
     private var statusTimer: Timer?
@@ -235,6 +236,7 @@ class ProxyManager: ObservableObject {
         let pid = task.processIdentifier
         print("[YurecClient] start: launched PID=\(pid) mode=\(mode)")
 
+        currentProfilePath = profilePath
         runningProcess = task
         runningPID = pid
         currentMode = mode
@@ -307,6 +309,7 @@ class ProxyManager: ObservableObject {
             tempConfigURL = nil
         }
         currentMode = nil
+        currentProfilePath = nil
         runningProcess = nil
         runningPID = nil
         socks5UsesTun = false
@@ -495,6 +498,7 @@ class ProxyManager: ObservableObject {
         }
         if let url = tempConfigURL { try? FileManager.default.removeItem(at: url) }
         runningPID = nil
+        currentProfilePath = nil
         runningProcess = nil
     }
 

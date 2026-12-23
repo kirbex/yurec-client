@@ -10,7 +10,8 @@ struct Profile: Identifiable, Equatable {
 
     init(path: URL, name: String? = nil, id: UUID = UUID()) {
         self.id = id
-        self.name = name ?? path.deletingPathExtension().lastPathComponent
+        let fallback = path.deletingPathExtension().lastPathComponent
+        self.name = name.flatMap { $0.contains("://") ? nil : $0 } ?? fallback
         self.path = path
     }
 }
@@ -59,7 +60,7 @@ class ProfileManager: ObservableObject {
         ) else { return }
 
         let jsonFiles = contents
-            .filter { $0.pathExtension == "json" }
+            .filter { $0.pathExtension.lowercased() == "json" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
 
         let previousIDs = Dictionary(uniqueKeysWithValues: profiles.map { ($0.path, $0.id) })
@@ -111,12 +112,62 @@ class ProfileManager: ObservableObject {
         "profileDisplayName.v1.\(url.standardizedFileURL.absoluteString)"
     }
 
-    func addProfile(from sourceURL: URL) throws {
-        let destination = profilesDir.appendingPathComponent(sourceURL.lastPathComponent)
-        if FileManager.default.fileExists(atPath: destination.path) {
-            throw ProfileError.alreadyExists
+    /// Change only the local display label. The path is the identity used by
+    /// subscription, routing, port settings and the active connection.
+    func renameProfile(_ profile: Profile, to proposedName: String) throws {
+        let name = proposedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.isValidSubscriptionName(name) else {
+            throw ProfileError.invalidDisplayName
         }
-        try FileManager.default.copyItem(at: sourceURL, to: destination)
+        guard let index = profiles.firstIndex(where: { $0.path == profile.path }),
+              FileManager.default.fileExists(atPath: profiles[index].path.path) else {
+            throw ProfileError.profileNotFound
+        }
+        guard !profiles.contains(where: {
+            $0.path != profile.path && $0.name.compare(name, options: .caseInsensitive) == .orderedSame
+        }) else { throw ProfileError.duplicateDisplayName }
+
+        let previous = profiles[index]
+        defaults.set(name, forKey: displayNameKey(for: previous.path))
+        let renamed = Profile(path: previous.path, name: name, id: previous.id)
+        profiles[index] = renamed
+        if activeProfile?.path == previous.path { activeProfile = renamed }
+    }
+
+    private func profileData(_ source: URL) throws -> Data {
+        guard source.pathExtension.lowercased() == "json",
+              let kind = try? source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              kind.isRegularFile == true, kind.isSymbolicLink == false,
+              let data = try? Data(contentsOf: source),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              root["outbounds"] != nil || root["route"] != nil else { throw ProfileError.invalidProfile }
+        return data
+    }
+
+    func addProfile(from sourceURL: URL) throws {
+        let data = try profileData(sourceURL)
+        let destination = profilesDir.appendingPathComponent(sourceURL.lastPathComponent)
+        guard !FileManager.default.fileExists(atPath: destination.path) else { throw ProfileError.alreadyExists }
+        try writeProfile(data, to: destination, replacing: false)
+        loadProfiles()
+    }
+
+    /// Copy snapshots only. No overwrite and no links to the source directory.
+    func importProfiles(from directory: URL) throws -> (imported: Int, skipped: Int) {
+        let fm = FileManager.default
+        let paths = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
+                                                options: [.skipsHiddenFiles])
+            .filter { $0.pathExtension.lowercased() == "json" }
+        guard !paths.isEmpty else { throw ProfileError.noProfiles }
+        var pending: [(URL, Data)] = []
+        for source in paths {
+            let destination = profilesDir.appendingPathComponent(source.lastPathComponent)
+            guard !fm.fileExists(atPath: destination.path) else { continue }
+            pending.append((destination, try profileData(source)))
+        }
+        defer { loadProfiles() }
+        for (destination, data) in pending { try writeProfile(data, to: destination, replacing: false) }
+        return (pending.count, paths.count - pending.count)
     }
 
     func removeProfile(_ profile: Profile) throws {
@@ -130,13 +181,18 @@ class ProfileManager: ObservableObject {
     }
 
     func createNewProfile(name: String) throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.isValidSubscriptionName(name), !name.contains("/"), !name.hasPrefix(".") else {
+            throw ProfileError.invalidFileName
+        }
         let fileName = name.hasSuffix(".json") ? name : "\(name).json"
         let destination = profilesDir.appendingPathComponent(fileName)
         if FileManager.default.fileExists(atPath: destination.path) {
             throw ProfileError.alreadyExists
         }
         let template = emptyProfileTemplate()
-        try template.write(to: destination, atomically: true, encoding: .utf8)
+        try writeProfile(Data(template.utf8), to: destination, replacing: false)
+        loadProfiles()
     }
 
     func openInEditor(_ profile: Profile) {
@@ -181,7 +237,7 @@ class ProfileManager: ObservableObject {
         // remain the identity of all previously imported profiles and settings.
         let destination = profilesDir.resolvingSymlinksInPath().standardizedFileURL
             .appendingPathComponent("subscription-\(UUID().uuidString).json")
-        try writeSubscription(downloaded.data, to: destination, replacing: false)
+        try writeProfile(downloaded.data, to: destination, replacing: false)
         let profile: Profile
         do {
             // Match the URL spelling returned by loadProfiles for path-keyed metadata.
@@ -229,7 +285,7 @@ class ProfileManager: ObservableObject {
     }
 
     private static func isValidSubscriptionName(_ name: String) -> Bool {
-        !name.isEmpty && name.count <= 80 && !name.unicodeScalars.contains {
+        !name.isEmpty && name.count <= 80 && !name.contains("://") && !name.unicodeScalars.contains {
             CharacterSet.controlCharacters.union(.newlines).contains($0)
         }
     }
@@ -259,11 +315,11 @@ class ProfileManager: ObservableObject {
               (try? Data(contentsOf: profile.path)) == original else {
             throw ProfileError.profileChanged
         }
-        try writeSubscription(downloaded.data, to: profile.path, replacing: true)
+        try writeProfile(downloaded.data, to: profile.path, replacing: true)
     }
 
     /// Publish complete files with private permissions even in a legacy directory.
-    private func writeSubscription(_ data: Data, to destination: URL, replacing: Bool) throws {
+    private func writeProfile(_ data: Data, to destination: URL, replacing: Bool) throws {
         let fm = FileManager.default
         let staging = profilesDir.appendingPathComponent(".import-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: false,
@@ -292,7 +348,13 @@ class ProfileManager: ObservableObject {
         request.setValue("YurecClient/1.0 (macOS; \(Self.osVersion()))",     forHTTPHeaderField: "User-Agent")
 
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        let (data, response) = try await subscriptionSession.data(for: request)
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await subscriptionSession.data(for: request)
+        } catch {
+            // URLSession errors can contain the complete subscription URL.
+            throw ProfileError.downloadFailed
+        }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw ProfileError.downloadFailed
         }
@@ -344,7 +406,7 @@ class ProfileManager: ObservableObject {
     func socks5Port(for profile: Profile) -> Int {
         let key = "socks5Port_\(profile.path.absoluteString)"
         let stored = defaults.integer(forKey: key)
-        return stored > 0 ? stored : ProfileManager.defaultSocks5Port
+        return (1024...65_535).contains(stored) ? stored : ProfileManager.defaultSocks5Port
     }
 
     func setSocks5Port(_ port: Int, for profile: Profile) {
@@ -431,24 +493,32 @@ enum ProfileError: LocalizedError {
     case duplicateSubscription
     case invalidSubscriptionURL
     case invalidDisplayName
+    case duplicateDisplayName
     case profileChanged
     case invalidSubscription
     case profileNotFound
     case alreadyExists
     case downloadFailed
     case noSubscriptionURL
+    case invalidFileName
+    case invalidProfile
+    case noProfiles
 
     var errorDescription: String? {
         switch self {
         case .duplicateSubscription: return "This subscription is already imported. Select its profile and use Update."
         case .invalidSubscriptionURL: return "Enter an HTTP or HTTPS subscription URL."
-        case .invalidDisplayName: return "Use a name of 1–80 characters without line breaks or control characters."
+        case .invalidDisplayName: return "Use a name of 1–80 characters without URLs, line breaks or control characters."
+        case .duplicateDisplayName: return "Another profile already uses this display name."
         case .profileChanged: return "The profile changed during download. Review it before updating again."
         case .invalidSubscription: return "The subscription has no usable outbound configuration."
         case .profileNotFound: return "This profile is no longer available. Reload the profile list."
         case .alreadyExists: return "A profile with that name already exists."
         case .downloadFailed: return "Failed to download profile from the subscription URL."
         case .noSubscriptionURL: return "This profile has no subscription URL."
+        case .invalidFileName: return "Use 1–80 characters without slashes, leading dots or line breaks."
+        case .noProfiles: return "No JSON profiles found in this folder."
+        case .invalidProfile: return "The selected profile is not a valid sing-box JSON object."
         }
     }
 }

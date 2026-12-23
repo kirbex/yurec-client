@@ -14,6 +14,6 @@ struct SettingsView: View {
                 }
         }
         .padding(16)
-        .frame(minWidth: 480, minHeight: 360)
+        .frame(minWidth: 640, minHeight: 430)
     }
 }

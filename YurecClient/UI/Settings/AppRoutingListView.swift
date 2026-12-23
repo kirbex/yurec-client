@@ -47,6 +47,7 @@ struct AppRoutingListView: View {
                     .tag(entry.id)
             }
             .listStyle(.plain)
+            .scrollIndicators(.visible)
             .frame(minHeight: 56)
         }
     }
@@ -97,11 +98,13 @@ private struct AppRoutingRowView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(entry.displayName)
+                    .lineLimit(1).truncationMode(.middle)
                     .font(.body)
                 // Show the process name only when it differs from the display name —
                 // it's the technical identifier sing-box uses, useful for power users.
                 if entry.processName != entry.displayName {
                     Text(entry.processName)
+                        .lineLimit(1).truncationMode(.middle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

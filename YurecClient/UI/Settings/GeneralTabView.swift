@@ -49,7 +49,7 @@ struct GeneralTabView: View {
                         onAdd: addGlobalApp,
                         onRemove: { routingStore.removeGlobal(id: $0) }
                     )
-                    .frame(minHeight: 100)
+                    .frame(height: 170)
 
                     reconnectNoteIfNeeded
                 }
