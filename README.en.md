@@ -194,13 +194,20 @@ ProxyManager.stop()
 
 Profiles are sing-box JSON configuration files stored in `~/.singbox/profiles/`. The app watches this directory via **FSEvents** and automatically refreshes the profile list when files are added or removed.
 
+Settings follow the macOS language preference (Russian or English).
+The profile list and application list scroll independently. Rename changes
+only the local label. Choose the active profile in the menu bar. **Route**
+lists the profile’s selector options. Manual selection disables automatic
+routing and applies to a temporary configuration only.
+
 ### Ways to add a profile
 
 | Button | Description |
 |---|---|
-| **Add...** | Import an existing sing-box JSON file from disk |
+| **Add Other → Add JSON File...** | Import an existing sing-box JSON file from disk |
 | **Add from URL...** | Create a profile from a subscription URL (see [Subscriptions](#subscriptions)) |
-| **New Profile...** | Create a blank template profile for manual editing |
+| **Add Other → Import Folder...** | Copy JSON files without overwriting existing profiles or copying subscription bindings |
+| **Add Other → New Profile...** | Create a blank template profile for manual editing |
 
 ### Profile contents
 
