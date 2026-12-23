@@ -9,7 +9,13 @@ class ProxyManager: ObservableObject {
         didSet { print("[YurecClient] isRunning changed: \(oldValue) → \(isRunning)") }
     }
     @Published var currentMode: ConnectionMode?
+    @Published private(set) var lastStartFailure: String?
 
+    @Published private(set) var automaticStatus: AutoStatus?
+    @Published private(set) var preparingMode: ConnectionMode?
+    private(set) var automatic: AutomaticConnection?
+
+    private(set) var currentProfilePath: String?
     private var runningPID: Int32?
     private var runningProcess: Process?  // strong ref so process isn't deallocated
     private var statusTimer: Timer?
@@ -27,7 +33,7 @@ class ProxyManager: ObservableObject {
         print("[YurecClient] ProxyManager.init: binaryPath=\(binaryPath)")
         setupSignalHandlers()
         setupAtExit()
-        DispatchQueue.global(qos: .utility).async { self.fetchSingBoxVersion() }
+        fetchSingBoxVersion()
         print("[YurecClient] ProxyManager.init: done")
     }
 
@@ -63,7 +69,7 @@ class ProxyManager: ObservableObject {
         UserDefaults.standard.set(path, forKey: "yurecBinaryPath")
         binaryPath = path.isEmpty ? resolveBinaryPath() : path
         singBoxVersion = ""
-        DispatchQueue.global(qos: .utility).async { self.fetchSingBoxVersion() }
+        fetchSingBoxVersion()
     }
 
     var currentBinaryPath: String { binaryPath }
@@ -71,21 +77,30 @@ class ProxyManager: ObservableObject {
     /// Cached sing-box version string, e.g. "1.13.12". Empty if binary not found or not yet queried.
     @Published private(set) var singBoxVersion: String = ""
 
-    /// Runs `sing-box version` once and caches the result in `singBoxVersion`.
-    func fetchSingBoxVersion() {
+    // A concurrent version query is not a running VPN. Launch and track
+    // these processes on the main queue alongside session ownership checks.
+    private var versionQueries: [Process] = []
+
+    private func fetchSingBoxVersion() {
+        let path = binaryPath
         let task = Process()
-        task.executableURL = URL(fileURLWithPath: binaryPath)
+        task.executableURL = URL(fileURLWithPath: path)
         task.arguments = ["version"]
         let pipe = Pipe()
         task.standardOutput = pipe
-        task.standardError = Pipe()
+        task.standardError = FileHandle.nullDevice
         guard (try? task.run()) != nil else { return }
-        task.waitUntilExit()
-        let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        // First line: "sing-box version 1.13.12"
-        if let firstLine = out.split(separator: "\n").first,
-           let ver = firstLine.split(separator: " ").last {
-            DispatchQueue.main.async { self.singBoxVersion = String(ver) }
+        versionQueries.append(task)
+        DispatchQueue.global(qos: .utility).async {
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            DispatchQueue.main.async {
+                self.versionQueries.removeAll { $0 === task }
+                guard path == self.binaryPath, task.terminationStatus == 0,
+                      let line = String(data: data, encoding: .utf8)?.split(separator: "\n").first,
+                      let version = line.split(separator: " ").last else { return }
+                self.singBoxVersion = String(version)
+            }
         }
     }
 
@@ -99,13 +114,86 @@ class ProxyManager: ObservableObject {
 
     // MARK: - Process Lifecycle
 
-    func start(profilePath: String, mode: ConnectionMode = .tun) {
-        guard !isRunning else { return }
-        stopLaunchDetectionLoop()
+    @discardableResult
+    func start(profilePath: String, mode: ConnectionMode = .tun) -> Bool {
+        // A repeated click must not tear down the pending selection.
+        guard preparingMode == nil else { return false }
+        lastStartFailure = nil
+        guard !isRunning else {
+            return failStart(String(localized: "YurecClient already owns a running sing-box session."))
+        }
+        switch ProcessOwnershipPolicy.startDecision(
+            ownedPID: runningPID,
+            discoveredPIDs: pgrepSingBox()
+        ) {
+        case .allowed:
+            break
+        case .alreadyOwnsProcess:
+            return failStart(String(localized: "YurecClient already owns a running sing-box session."))
+        case .externalProcessesRunning:
+            return failStart(
+                String(localized: "Another sing-box session is already running. Disconnect it before connecting YurecClient. No external process was stopped.")
+            )
+        }
 
-        // Kill any orphaned sing-box process that may be running but not tracked by this app
-        // (e.g. a previous session's process that left isRunning=false)
-        killOrphanedSingBox(forMode: mode)
+        let url = URL(fileURLWithPath: profilePath)
+        let preferences = RoutePreferences.read(url)
+        let session: AutomaticConnection?
+        if let policy = preferences.policy {
+            do {
+                session = try AutomaticConnection(profile: url, binary: URL(fileURLWithPath: binaryPath),
+                                                   preferences: preferences, policy: policy)
+            } catch let error as AutoRouteError {
+                return failStart(error.localizedDescription)
+            } catch {
+                return failStart(AutoRouteError.invalidProfile.localizedDescription)
+            }
+        } else {
+            session = nil
+        }
+
+        guard let session else { return launch(profilePath: profilePath, mode: mode, session: nil) }
+
+        // Probes and the selected worker run as the user. Installing the TUN
+        // before the listener exists would reset the first browser requests.
+        automatic = session
+        preparingMode = mode
+        currentProfilePath = profilePath
+        let expectedBinary = binaryPath
+        session.begin { [weak self, weak session] status in
+            guard let self, let session, self.automatic === session else { return }
+            self.automaticStatus = status
+            guard self.preparingMode != nil, !session.switchingMode, status.tag != nil else { return }
+            guard self.binaryPath == expectedBinary,
+                  ProfileManager.shared.activeProfile?.path.path == profilePath,
+                  RoutePreferences.read(url).policy == preferences.policy,
+                  let supervisor = session.readySupervisor else {
+                self.failStart(String(localized: "Connection settings changed. Please reconnect."))
+                return
+            }
+            // Another client may have started while the checks were in flight.
+            // Only the child of this still-running supervisor is our worker.
+            guard ProcessOwnershipPolicy.permitsActivation(
+                workerPIDs: self.pgrepSingBox(parent: supervisor),
+                discoveredPIDs: self.pgrepSingBox()
+            ) else {
+                self.failStart(String(localized: "The route worker stopped or another sing-box session started. Please reconnect."))
+                return
+            }
+            self.preparingMode = nil
+            _ = self.launch(profilePath: profilePath, mode: mode, session: session)
+        }
+        return true
+    }
+
+    private func launch(profilePath: String, mode: ConnectionMode, session: AutomaticConnection?) -> Bool {
+        let url = URL(fileURLWithPath: profilePath)
+        let runtime: Data?
+        do {
+            runtime = try session?.runtime ?? RouteSelectorStore.shared.runtime(for: url)
+        } catch {
+            return failStart(String(localized: "Cannot prepare the selected route."))
+        }
 
         // Resolve the actual config path
         let configPath: String
@@ -114,25 +202,25 @@ class ProxyManager: ObservableObject {
             // Strip legacy sing-box < 1.13 inbound fields (sniff, sniff_override_destination, …)
             // if present. socks-in inbound is kept so Telegram and other apps configured to use
             // the local SOCKS proxy continue to work in TUN mode.
-            if let sanitizedURL = try? ConfigTransformer.makeTunConfig(from: profilePath) {
+            if let sanitizedURL = try? ConfigTransformer.makeTunConfig(from: profilePath, runtime: runtime) {
                 tempConfigURL = sanitizedURL
                 configPath = sanitizedURL.path
             } else {
+                guard runtime == nil else { return failStart(String(localized: "Cannot prepare the selected TUN configuration.")) }
                 configPath = profilePath
             }
 
         case .socks5(let port):
-            // Second-pass port check: even if killOrphanedSingBox ran, something may still
-            // hold the port (orphan that pgrep missed, or an unrelated process).
+            // A local listener may belong to another client or unrelated process.
             if !ensurePortFreeForSocks5(port) {
-                // Port held by a non-sing-box process — already logged, abort cleanly.
-                return
+                return failStart(String(format: String(localized: "SOCKS5 port %d is already in use. Choose another port in Settings."), port))
             }
             let activeProfile = ProfileManager.shared.profiles.first { $0.path.path == profilePath }
             let routedNames = AppRoutingStore.shared.effectiveProcessNames(for: activeProfile)
-            guard let tmpURL = try? ConfigTransformer.makeSocks5Config(from: profilePath, port: port, routedProcessNames: routedNames) else {
-                print("[YurecClient] start: failed to transform config for SOCKS5")
-                return
+            guard let tmpURL = try? ConfigTransformer.makeSocks5Config(
+                from: profilePath, port: port, routedProcessNames: routedNames, runtime: runtime
+            ) else {
+                return failStart(String(localized: "The selected profile could not be transformed for SOCKS5 mode."))
             }
             tempConfigURL = tmpURL
             configPath = tmpURL.path
@@ -146,8 +234,7 @@ class ProxyManager: ObservableObject {
                 || !SudoersManager.isInstalled(for: "/usr/sbin/networksetup")
             if needsInstall {
                 guard SudoersManager.install(binaryPath: binaryPath) else {
-                    print("[YurecClient] start: sudoers install failed, aborting")
-                    return
+                    return failStart(String(localized: "Administrator access could not be configured."))
                 }
             }
         }
@@ -164,8 +251,7 @@ class ProxyManager: ObservableObject {
         // forwarder takes over writes. The forwarder will initialise its byte counter
         // from the current file size, so the separator counts toward the limit.
         guard let headerHandle = FileHandle(forWritingAtPath: logURL.path) else {
-            print("[YurecClient] start: cannot open log file at \(logURL.path)")
-            return
+            return failStart(String(localized: "The application log file could not be opened."))
         }
         headerHandle.seekToEndOfFile()
         headerHandle.write(Data("\n\n--- YurecClient: starting \(mode) @ \(Date()) ---\n\n".utf8))
@@ -192,8 +278,7 @@ class ProxyManager: ObservableObject {
         task.standardError = stderrPipe
 
         guard (try? task.run()) != nil else {
-            print("[YurecClient] start: failed to launch process")
-            return
+            return failStart(String(localized: "sing-box could not be launched."))
         }
 
         // Attach the forwarder after a successful launch.
@@ -205,6 +290,7 @@ class ProxyManager: ObservableObject {
         let pid = task.processIdentifier
         print("[YurecClient] start: launched PID=\(pid) mode=\(mode)")
 
+        currentProfilePath = profilePath
         runningProcess = task
         runningPID = pid
         currentMode = mode
@@ -219,7 +305,11 @@ class ProxyManager: ObservableObject {
         // terminationHandler is called on an arbitrary thread when the process exits
         task.terminationHandler = { [weak self] proc in
             print("[YurecClient] terminationHandler: PID=\(proc.processIdentifier) status=\(proc.terminationStatus)")
-            DispatchQueue.main.async { self?.handleProcessTermination() }
+            DispatchQueue.main.async {
+                // A late exit must never stop the replacement worker or restore its DNS.
+                guard let self, self.runningProcess === proc else { return }
+                self.handleProcessTermination()
+            }
         }
 
         // Apply mode-specific system networking:
@@ -236,18 +326,28 @@ class ProxyManager: ObservableObject {
                 SystemProxyHelper.enableSOCKS5(port: port)
             }
         }
+        return true
+    }
+
+    private func stopAutomatic() {
+        preparingMode = nil
+        automatic?.stop()
+        automatic = nil
+        automaticStatus = nil
     }
 
     func stop() {
-        guard isRunning else { return }
-        stopKqueueWatch()
-        // SIGKILL any root sing-box child processes. Both TUN and SOCKS5 now run as
-        // root, so we kill them the same way regardless of mode.
-        let sbPids = pgrepSingBox()
-        if !sbPids.isEmpty {
-            print("[YurecClient] stop: SIGKILL sing-box child PIDs=\(sbPids)")
-            forceKillPIDs(sbPids, label: "stop")
+        if preparingMode != nil {
+            cleanupMode()
+            return
         }
+        guard isRunning else { return }
+        stopOuter(keepingRoute: false)
+    }
+
+    private func stopOuter(keepingRoute: Bool) {
+        // Stop only the process launched and tracked by this application.
+        // Never enumerate and terminate every sing-box process on the host.
         killProcess()
         switch currentMode {
         case .tun:
@@ -257,14 +357,75 @@ class ProxyManager: ObservableObject {
         case nil:
             break
         }
-        cleanupMode()
+        cleanupMode(keepingRoute: keepingRoute)
         isRunning = false
-        // Start watching for sing-box to appear again (user may start it externally).
-        // If start() is called right after (mode-switch), it cancels this loop immediately.
-        startLaunchDetectionLoop()
     }
 
-    private func cleanupMode() {
+    /// Keep a recently verified route across a direct change of mode. After
+    /// stopOuter the user can cancel while we wait for the old core to exit.
+    @MainActor
+    func switchMode(to mode: ConnectionMode, profilePath: String) async -> Bool {
+        guard isRunning, currentMode != mode, preparingMode == nil,
+              currentProfilePath == profilePath,
+              ProfileManager.shared.activeProfile?.path.path == profilePath else { return false }
+        let url = URL(fileURLWithPath: profilePath)
+        let binary = URL(fileURLWithPath: binaryPath)
+        guard let session = automatic, session.profile == url,
+              let supervisor = session.pauseForModeSwitch(binary: binary, preferences: .read(url)) else {
+            guard await stopForRestart(),
+                  ProfileManager.shared.activeProfile?.path.path == profilePath else { return false }
+            return start(profilePath: profilePath, mode: mode)
+        }
+
+        let previous = runningProcess
+        preparingMode = mode
+        stopOuter(keepingRoute: true)
+        defer { session.resumeAfterModeSwitch() }
+        let deadline = ContinuousClock.now + .seconds(6)
+        while automatic === session, preparingMode == mode {
+            if Task.isCancelled { stop(); return false }
+            guard ProfileManager.shared.activeProfile?.path.path == profilePath,
+                  session.reusableSupervisor(binary: URL(fileURLWithPath: binaryPath),
+                                             preferences: .read(url)) == supervisor else {
+                return failStart(String(localized: "Connection settings changed. Please reconnect."))
+            }
+            if previous?.isRunning != true, ProcessOwnershipPolicy.permitsActivation(
+                workerPIDs: pgrepSingBox(parent: supervisor), discoveredPIDs: pgrepSingBox()
+            ) {
+                preparingMode = nil
+                return launch(profilePath: profilePath, mode: mode, session: session)
+            }
+            guard ContinuousClock.now < deadline else {
+                return failStart(String(localized: "The previous connection is still stopping. Please reconnect."))
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return false
+    }
+
+    /// Allow the old core and cancelled probes to release their ports. Do not
+    /// block the main thread, kill a foreign process, or replace a newer session.
+    @MainActor
+    func stopForRestart() async -> Bool {
+        guard isRunning || preparingMode != nil else { return true }
+        let previous = runningProcess
+        stop()
+        let deadline = ProcessInfo.processInfo.systemUptime + 6
+        while previous?.isRunning == true || !pgrepSingBox().isEmpty {
+            guard !isRunning, preparingMode == nil, !Task.isCancelled else { return false }
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                return failStart(String(localized: "The previous connection is still stopping. Please reconnect."))
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return !isRunning && preparingMode == nil && !Task.isCancelled
+    }
+
+    private func cleanupMode(keepingRoute: Bool = false) {
+        if !keepingRoute {
+            stopAutomatic()
+            currentProfilePath = nil
+        }
         logForwarder?.stop()
         logForwarder = nil
         if let url = tempConfigURL {
@@ -283,7 +444,7 @@ class ProxyManager: ObservableObject {
             proc.terminate()
         }
         // Also kill by PID in case proc.terminate() didn't reach the root child
-        if let pid = runningPID {
+        for pid in ProcessOwnershipPolicy.terminationTargets(ownedPID: runningPID) {
             if kill(pid, SIGTERM) != 0 && errno == EPERM {
                 sudoKill(pid: pid)
             }
@@ -292,53 +453,20 @@ class ProxyManager: ObservableObject {
 
     /// Returns PIDs of all running sing-box processes via pgrep.
     /// More reliable than sysctl from a GUI app context.
-    private func pgrepSingBox() -> [Int32] {
+    private func pgrepSingBox(parent: Int32? = nil) -> [Int32] {
+        let queries = Set(versionQueries.filter(\.isRunning).map(\.processIdentifier))
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        task.arguments = ["-x", "sing-box"]
+        task.arguments = (parent.map { ["-P", String($0)] } ?? []) + ["-x", "sing-box"]
         let pipe = Pipe()
         task.standardOutput = pipe
         task.standardError = Pipe()
         try? task.run()
         task.waitUntilExit()
         let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return out.split(separator: "\n").compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
-    }
-
-    /// Kills any running sing-box processes (orphaned from a previous session) and waits
-    /// until they are gone before returning. Uses SIGKILL to avoid leaving TIME_WAIT
-    /// entries on the port — critical so the next start() can bind immediately.
-    private func killOrphanedSingBox(forMode mode: ConnectionMode? = nil) {
-        let pids = pgrepSingBox()
-        guard !pids.isEmpty else { return }
-        print("[YurecClient] killOrphanedSingBox: found PIDs=\(pids), SIGKILL")
-        forceKillPIDs(pids, label: "killOrphanedSingBox")
-    }
-
-    /// Sends SIGKILL to each PID (using sudo for root processes), then polls until
-    /// all are confirmed dead (max 2 s). SIGKILL causes the kernel to RST open TCP
-    /// connections — no TIME_WAIT, so the port is usable immediately after return.
-    private func forceKillPIDs(_ pids: [Int32], label: String) {
-        for pid in pids {
-            if kill(pid, SIGKILL) != 0 && errno == EPERM {
-                // Root process — need sudo
-                let t = Process()
-                t.executableURL = URL(fileURLWithPath: "/bin/sh")
-                t.arguments = ["-c", "sudo -n /bin/kill -9 \(pid) 2>/dev/null"]
-                t.standardOutput = Pipe(); t.standardError = Pipe()
-                try? t.run(); t.waitUntilExit()
-            }
-        }
-        // Poll until all are gone (max 2 s — SIGKILL is near-instant)
-        for i in 1...20 {
-            Thread.sleep(forTimeInterval: 0.1)
-            let alive = pids.filter { kill($0, 0) == 0 || errno == EPERM }
-            if alive.isEmpty {
-                print("[YurecClient] \(label): all PIDs gone after \(i * 100)ms")
-                return
-            }
-        }
-        print("[YurecClient] \(label): some PIDs still alive after 2s (unexpected)")
+        return out.split(separator: "\n")
+            .compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
+            .filter { !queries.contains($0) }
     }
 
     /// Returns true if something is actively listening on 127.0.0.1:port.
@@ -382,22 +510,17 @@ class ProxyManager: ObservableObject {
     ///
     /// Decision tree:
     ///   1. No listener detected (connect → ECONNREFUSED) : proceed immediately.
-    ///   2. Listener found, pgrep finds sing-box           : SIGKILL it, proceed.
-    ///   3. Listener found, pgrep finds nothing            :
-    ///        a. lsof identifies a non-sing-box process    → warn + abort.
-    ///        b. lsof finds nothing (root process?)        → warn + abort (unknown holder).
+    ///   2. Listener found                                  : diagnose + abort.
     ///
-    /// Returns false only when a foreign listener is detected and we cannot remove it.
+    /// YurecClient never terminates the process that owns the port.
     @discardableResult
     private func ensurePortFreeForSocks5(_ port: Int) -> Bool {
         guard hasListenerOnPort(port) else { return true }
 
-        // Something is listening. Is it sing-box?
         let singBoxPIDs = pgrepSingBox()
         if !singBoxPIDs.isEmpty {
-            print("[YurecClient] ensurePortFreeForSocks5: port \(port) held by sing-box PIDs=\(singBoxPIDs), SIGKILL")
-            forceKillPIDs(singBoxPIDs, label: "ensurePortFreeForSocks5")
-            return true
+            print("[YurecClient] ensurePortFreeForSocks5: port \(port) is held by sing-box PIDs=\(singBoxPIDs); refusing to stop an external session")
+            return false
         }
 
         // A non-sing-box process is listening. Log and abort.
@@ -431,8 +554,8 @@ class ProxyManager: ObservableObject {
 
     private func sudoKill(pid: Int32) {
         let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/bin/sh")
-        task.arguments = ["-c", "sudo -n /bin/kill -TERM \(pid) 2>/dev/null"]
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        task.arguments = ["-n", "/bin/kill", "-TERM", String(pid)]
         task.standardOutput = Pipe()
         task.standardError = Pipe()
         try? task.run()
@@ -454,246 +577,20 @@ class ProxyManager: ObservableObject {
         }
         cleanupMode()
         isRunning = false
-        startLaunchDetectionLoop()
-    }
-
-    /// Adopts a sing-box process found externally (detection loop / app launch).
-    /// We don't have a Process reference so we poll via kqueue.
-    private func adoptProcess(pid: Int32, profilePath: String?) {
-        stopLaunchDetectionLoop()
-        runningPID = pid
-        isRunning = true
-        if let path = profilePath {
-            ProfileManager.shared.activateProfileByPath(path)
-        }
-        // Watch the adopted process with kqueue (we have no Process ref for terminationHandler)
-        startKqueueWatchAsync(pid: pid)
-    }
-
-    // MARK: - kqueue watch for adopted processes
-
-    private var watchingProcess = false
-
-    private func startKqueueWatchAsync(pid: Int32) {
-        watchingProcess = true
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { return }
-            if self.startKqueueWatch(pid: pid) {
-                print("[YurecClient] watching adopted PID \(pid) via kqueue")
-            } else {
-                print("[YurecClient] kqueue unavailable for PID \(pid), falling back to polling")
-                self.runPollingLoop(pid: pid)
-            }
-        }
-    }
-
-    private func stopKqueueWatch() {
-        watchingProcess = false
-    }
-
-    /// Blocks a background thread until the process exits (kqueue EVFILT_PROC).
-    /// Returns true if we successfully registered; false if no access (use polling instead).
-    private func startKqueueWatch(pid: Int32) -> Bool {
-        let kq = kqueue()
-        guard kq != -1 else { return false }
-        defer { close(kq) }
-
-        var change = kevent(
-            ident: UInt(pid),
-            filter: Int16(EVFILT_PROC),
-            flags: UInt16(EV_ADD | EV_ONESHOT),
-            fflags: UInt32(NOTE_EXIT),
-            data: 0,
-            udata: nil
-        )
-        guard kevent(kq, &change, 1, nil, 0, nil) == 0 else { return false }
-
-        var event = kevent()
-        while watchingProcess {
-            var timeout = timespec(tv_sec: 1, tv_nsec: 0)
-            let n = kevent(kq, nil, 0, &event, 1, &timeout)
-            if n > 0 {
-                print("[YurecClient] kqueue: adopted PID \(pid) exited")
-                if watchingProcess {
-                    DispatchQueue.main.async { [weak self] in self?.handleProcessTermination() }
-                }
-                return true
-            }
-        }
-        return true
-    }
-
-    private func runPollingLoop(pid: Int32) {
-        while watchingProcess {
-            Thread.sleep(forTimeInterval: 2.0)
-            guard watchingProcess else { break }
-            if kill(pid, 0) != 0 && errno == ESRCH {
-                print("[YurecClient] polling: adopted PID \(pid) no longer exists")
-                DispatchQueue.main.async { [weak self] in self?.handleProcessTermination() }
-                return
-            }
-        }
     }
 
     // MARK: - Process Detection
 
-    /// При старте: если sing-box уже запущен — подхватываем, иначе — начинаем следить за запуском.
+    /// Reports an existing session without adopting or modifying it.
+    /// A system VPN session must be disconnected explicitly by its owner.
     func detectExistingProcess() {
         guard !isRunning else { return }
-        print("[YurecClient] detectExistingProcess: start")
-
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { return }
-
-            if let pid = self.findSingBoxPID() {
-                let profilePath = self.readProfilePath(pid: pid)
-                print("[YurecClient] detectExistingProcess: found PID=\(pid) profile=\(profilePath ?? "unknown")")
-                DispatchQueue.main.async { self.adoptProcess(pid: pid, profilePath: profilePath) }
-            } else {
-                print("[YurecClient] detectExistingProcess: not running, watching for launch...")
-                self.startLaunchDetectionLoop()
-            }
+        let pids = pgrepSingBox()
+        if pids.isEmpty {
+            print("[YurecClient] detectExistingProcess: no external session")
+        } else {
+            print("[YurecClient] detectExistingProcess: external sing-box PIDs=\(pids); not adopting")
         }
-    }
-
-    // MARK: - Launch Detection
-
-    private var detectingLaunch = false
-
-    /// Polling-петля: ждём когда sing-box появится в системе (запущен вручную или другим способом).
-    /// Работает только когда isRunning = false. Останавливается сразу при обнаружении.
-    private func startLaunchDetectionLoop() {
-        guard !detectingLaunch else { return }
-        detectingLaunch = true
-        print("[YurecClient] launch detection: watching for sing-box to start...")
-
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            var checkCount = 0
-            while let self, self.detectingLaunch, !self.isRunning {
-                Thread.sleep(forTimeInterval: 2.0)
-                guard self.detectingLaunch, !self.isRunning else { break }
-                checkCount += 1
-
-                if let pid = self.findSingBoxPID(silent: true) {
-                    let profilePath = self.readProfilePath(pid: pid)
-                    print("[YurecClient] launch detection: sing-box appeared, PID=\(pid) profile=\(profilePath ?? "unknown")")
-                    DispatchQueue.main.async { self.adoptProcess(pid: pid, profilePath: profilePath) }
-                    return
-                }
-
-                // Log only on first check and then every 30 seconds to avoid spam
-                if checkCount == 1 || checkCount % 15 == 0 {
-                    print("[YurecClient] launch detection: waiting... (\(checkCount * 2)s)")
-                }
-            }
-            print("[YurecClient] launch detection: stopped")
-        }
-    }
-
-    private func stopLaunchDetectionLoop() {
-        detectingLaunch = false
-    }
-
-    /// Возвращает PID процесса sing-box через sysctl (без fork/exec).
-    /// Сканирует таблицу процессов ядра, ищет p_comm == "sing-box",
-    /// затем проверяет аргументы (KERN_PROCARGS2) на наличие "run".
-    /// `silent`: suppress the "not found" log line (used in tight polling loops).
-    private func findSingBoxPID(silent: Bool = false) -> Int32? {
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
-        var size = 0
-        // Первый вызов — узнаём нужный размер буфера
-        guard sysctl(&mib, 4, nil, &size, nil, 0) == 0, size > 0 else {
-            print("[YurecClient] sysctl: size query failed, errno=\(errno)")
-            return nil
-        }
-
-        let count = size / MemoryLayout<kinfo_proc>.stride
-        var procs = [kinfo_proc](repeating: kinfo_proc(), count: count)
-        // Второй вызов — заполняем буфер (размер мог чуть вырасти)
-        var actualSize = size
-        guard sysctl(&mib, 4, &procs, &actualSize, nil, 0) == 0 else {
-            print("[YurecClient] sysctl: proc list fetch failed, errno=\(errno)")
-            return nil
-        }
-
-        let actualCount = actualSize / MemoryLayout<kinfo_proc>.stride
-
-        // kp_proc.p_comm — массив CChar, максимум MAXCOMLEN (16) символов
-        var candidates: [Int32] = []
-        var singLike: [String] = []   // для диагностики — имена близкие к "sing"
-        for i in 0 ..< actualCount {
-            let name = withUnsafeBytes(of: procs[i].kp_proc.p_comm) { raw -> String in
-                let ptr = raw.baseAddress!.assumingMemoryBound(to: CChar.self)
-                return String(cString: ptr)
-            }
-            if name == "sing-box" {
-                candidates.append(procs[i].kp_proc.p_pid)
-            } else if name.hasPrefix("sing") || name.contains("box") {
-                singLike.append("\(name)[\(procs[i].kp_proc.p_pid)]")
-            }
-        }
-
-        if candidates.isEmpty {
-            if !silent {
-                let hint = singLike.isEmpty ? "no similar names found" : "similar: \(singLike)"
-                print("[YurecClient] sysctl: sing-box not found (\(actualCount) procs scanned, \(hint))")
-            }
-            return nil
-        }
-        print("[YurecClient] sysctl: sing-box candidates: \(candidates)")
-
-        // Если несколько PIDs — фильтруем по наличию "run" в аргументах,
-        // чтобы не подхватить sing-box version / sing-box help и т.п.
-        let running = candidates.filter { hasRunArg(pid: $0) }
-        let result = (running.isEmpty ? candidates : running).max()
-        print("[YurecClient] sysctl: selected PID \(result as Any)")
-        return result
-    }
-
-    /// Возвращает путь к конфигу из аргументов процесса через KERN_PROCARGS2.
-    private func readProfilePath(pid: Int32) -> String? {
-        guard let args = readProcArgs(pid: pid) else { return nil }
-        print("[YurecClient] KERN_PROCARGS2 args for PID \(pid): \(args)")
-        guard let idx = args.firstIndex(of: "-c"), idx + 1 < args.count else { return nil }
-        return args[idx + 1]
-    }
-
-    /// true если аргументы процесса содержат "run" (sing-box run -c …)
-    private func hasRunArg(pid: Int32) -> Bool {
-        readProcArgs(pid: pid)?.contains("run") ?? false
-    }
-
-    /// Читает argv процесса через sysctl KERN_PROCARGS2.
-    /// Формат буфера: Int32 argc | exec_path\0 | padding\0… | arg0\0 | arg1\0 | …
-    private func readProcArgs(pid: Int32) -> [String]? {
-        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
-        var size = 0
-        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return nil }
-
-        var buf = [UInt8](repeating: 0, count: size)
-        guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0 else { return nil }
-
-        // Первые 4 байта — argc (Int32 little-endian)
-        guard size >= 4 else { return nil }
-        let argc = Int(buf[0]) | Int(buf[1]) << 8 | Int(buf[2]) << 16 | Int(buf[3]) << 24
-
-        // Пропускаем exec_path (строка до первого \0) и padding (нули до следующей строки)
-        var offset = 4
-        while offset < size, buf[offset] != 0 { offset += 1 } // конец exec_path
-        while offset < size, buf[offset] == 0 { offset += 1 } // паддинг
-
-        // Читаем argc аргументов
-        var args: [String] = []
-        for _ in 0 ..< argc {
-            guard offset < size else { break }
-            var end = offset
-            while end < size, buf[end] != 0 { end += 1 }
-            if let s = String(bytes: buf[offset ..< end], encoding: .utf8) {
-                args.append(s)
-            }
-            offset = end + 1
-        }
-        return args
     }
 
     // MARK: - Signal Handlers
@@ -708,12 +605,11 @@ class ProxyManager: ObservableObject {
     }
 
     func forceCleanup() {
-        stopLaunchDetectionLoop()
-        stopKqueueWatch()
+        stopAutomatic()
         logForwarder?.stop()
         logForwarder = nil
         if let proc = runningProcess, proc.isRunning { proc.terminate() }
-        if let pid = runningPID {
+        for pid in ProcessOwnershipPolicy.terminationTargets(ownedPID: runningPID) {
             if kill(pid, SIGTERM) != 0 && errno == EPERM {
                 sudoKill(pid: pid)
             }
@@ -728,6 +624,7 @@ class ProxyManager: ObservableObject {
         }
         if let url = tempConfigURL { try? FileManager.default.removeItem(at: url) }
         runningPID = nil
+        currentProfilePath = nil
         runningProcess = nil
     }
 
@@ -769,9 +666,12 @@ class ProxyManager: ObservableObject {
 
     // MARK: - Helpers
 
-    /// Single-quotes a string for safe use in a POSIX shell command.
-    private func shellQuote(_ s: String) -> String {
-        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    @discardableResult
+    private func failStart(_ message: String) -> Bool {
+        if !isRunning { cleanupMode() }
+        lastStartFailure = message
+        print("[YurecClient] start blocked: \(message)")
+        return false
     }
 }
 

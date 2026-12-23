@@ -1,5 +1,57 @@
 # Changelog
 
+## [Unreleased]
+
+- Subscriptions on the same host now use independent files and display names. Update preserves edits made during download and the settings panel hides the full URL.
+- Subscription imports now handle wrapped Base64 and keep proxy labels distinct from the generated selector, direct and block outbounds.
+- Added Russian menus, settings, route status and messages with an English fallback.
+
+### Profiles
+
+- Renaming a profile preserves its file, settings and subscription. Folder import skips existing files.
+- Keep profile actions visible with independent scrolling for profiles and applications.
+- Display the host only, hide subscription input and do not show URLSession error details.
+- Validate ports, confirm file deletion and prevent removal of a connected profile.
+
+### Manual routes
+
+- Choose a route per selector in the menu without rewriting profile files.
+- Keep valid choices on refresh, report removed options and respect strict
+  country selection when the subscription changes.
+
+### Automatic routes
+
+- Show entry ICMP ping, full-route HTTPS response time and clean checks
+  out of the last ten attempts. Ping runs in the background for numeric
+  addresses only and never influences route selection.
+- Keep the same recently verified route across direct TUN and SOCKS5 switches.
+  Recheck on a fresh connection or when the previous result is no longer usable.
+  Refresh the open status menu when connection preparation finishes.
+
+- Verify the route and start the local worker before activating TUN or SOCKS5.
+  Show a cancellable waiting state and keep the local connection on loopback.
+- Ignore this app’s own version query when checking for another sing-box session.
+- Move optional country hints and custom groups to Settings → Profiles → Route labels.
+  The menu now lists routing modes without a second copy of the manual route list.
+- Added optional profile-based failover, strict and preferred exit countries,
+  custom groups and latency-based selection. The original profile stays intact.
+- Latency mode keeps valid samples if one measurement service fails and
+  compares routes only when the samples came from the same service.
+- Added isolated menu, session, selection, sing-box configuration and loopback tests.
+  System TUN acceptance is pending. See [the test guide](docs/automatic-routes.md).
+
+### Safety
+
+- **Explicit sing-box process ownership** — YurecClient no longer adopts or
+  terminates sessions started by another app. A connection attempt is rejected
+  while an external `sing-box` is running, and disconnect targets only the PID
+  tracked by the current app instance.
+
+### Tests
+
+- Added a standalone ownership-policy test covering idle start, duplicate start,
+  external-session refusal, and own-PID-only termination targets.
+
 ## [1.2.1] — 2026-06-06
 
 ### Improvements

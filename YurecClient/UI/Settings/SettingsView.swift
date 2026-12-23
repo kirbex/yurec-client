@@ -1,9 +1,11 @@
 import SwiftUI
 
 struct SettingsView: View {
+    var profileManager: ProfileManager = .shared
+
     var body: some View {
         TabView {
-            ProfilesTabView()
+            ProfilesTabView(profileManager: profileManager)
                 .tabItem {
                     Label("Profiles", systemImage: "doc.text")
                 }
@@ -14,6 +16,6 @@ struct SettingsView: View {
                 }
         }
         .padding(16)
-        .frame(minWidth: 480, minHeight: 360)
+        .frame(minWidth: 640, minHeight: 430)
     }
 }

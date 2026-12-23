@@ -10,8 +10,8 @@ enum SubscriptionParser {
 
         var errorDescription: String? {
             switch self {
-            case .empty:          return "The subscription response is empty."
-            case .noValidProxies: return "No supported proxy configurations found in the subscription."
+            case .empty:          return String(localized: "The subscription response is empty.")
+            case .noValidProxies: return String(localized: "No supported proxy configurations found in the subscription.")
             }
         }
     }
@@ -34,7 +34,8 @@ enum SubscriptionParser {
 
         var proxyOutbounds: [[String: Any]] = []
         var proxyTags: [String] = []
-        var usedTags = Set<String>()
+        // The selector and its built-in outbounds share the imported namespace.
+        var usedTags: Set<String> = ["proxy", "direct", "block"]
 
         for line in lines {
             if let ob = parseProxyURI(line, usedTags: &usedTags) {
@@ -52,31 +53,14 @@ enum SubscriptionParser {
     // MARK: - Subscription Decoding
 
     private static func decodeSubscription(_ data: Data) -> String {
-        for candidate in [data, urlSafeData(data)] {
-            let padded = padBase64Data(candidate)
-            if let decoded = Data(base64Encoded: padded),
-               let str = String(data: decoded, encoding: .utf8),
-               str.contains("://") {
-                return str
-            }
-        }
-        return String(data: data, encoding: .utf8) ?? ""
-    }
+        guard let text = String(data: data, encoding: .utf8) else { return "" }
+        if text.contains("://") { return text }
 
-    private static func urlSafeData(_ data: Data) -> Data {
-        Data(data.map { b in
-            switch b {
-            case UInt8(ascii: "-"): return UInt8(ascii: "+")
-            case UInt8(ascii: "_"): return UInt8(ascii: "/")
-            default: return b
-            }
-        })
-    }
-
-    private static func padBase64Data(_ data: Data) -> Data {
-        let r = data.count % 4
-        guard r > 0 else { return data }
-        return data + Data(repeating: UInt8(ascii: "="), count: 4 - r)
+        // Remove wrapping before computing Base64 padding. Keep other invalid
+        // characters significant and preserve whitespace in plain URI labels.
+        let compact = text.components(separatedBy: .whitespacesAndNewlines).joined()
+        guard let decoded = decodeBase64String(compact), decoded.contains("://") else { return text }
+        return decoded
     }
 
     // MARK: - Proxy URI Dispatch

@@ -1,20 +1,34 @@
 import AppKit
 import Combine
 
+private final class RouteSelectionMenuValue: NSObject {
+    let profileURL: URL
+    let selectorTag: String
+    let option: String
+
+    init(profileURL: URL, selectorTag: String, option: String) {
+        self.profileURL = profileURL
+        self.selectorTag = selectorTag
+        self.option = option
+    }
+}
+
 class StatusMenuController: NSObject {
     private let statusItem: NSStatusItem
     private var cancellables = Set<AnyCancellable>()
 
     private let proxyManager = ProxyManager.shared
-    private let profileManager = ProfileManager.shared
+    private let profileManager: ProfileManager
 
     // MARK: - Connecting animation state
     // We track a "pending" target mode so the connecting icon shows immediately
     // after the user taps a menu item, before ProxyManager finishes start().
     private var pendingMode: ConnectionMode?
     private var pulseTimer: Timer?
+    private var showingPreparation = false
 
-    init(statusItem: NSStatusItem) {
+    init(statusItem: NSStatusItem, profileManager: ProfileManager = .shared) {
+        self.profileManager = profileManager
         self.statusItem = statusItem
         super.init()
         setupBindings()
@@ -54,7 +68,25 @@ class StatusMenuController: NSObject {
             .sink { [weak self] _ in self?.buildMenu() }
             .store(in: &cancellables)
 
+        NotificationCenter.default.publisher(for: RoutePreferences.labelsChanged)
+            .sink { [weak self] _ in self?.buildMenu() }
+            .store(in: &cancellables)
+
+        proxyManager.$automaticStatus.combineLatest(proxyManager.$preparingMode)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.applyIconState(self.derivedState())
+                self.buildMenu()
+            }
+            .store(in: &cancellables)
+
         proxyManager.$singBoxVersion
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.buildMenu() }
+            .store(in: &cancellables)
+
+        proxyManager.$lastStartFailure
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.buildMenu() }
             .store(in: &cancellables)
@@ -64,10 +96,11 @@ class StatusMenuController: NSObject {
 
     /// Derives the current visual state from ProxyManager + local pending state.
     private func derivedState() -> StatusBarIconState {
-        StatusBarIconState(
-            isRunning:    proxyManager.isRunning,
-            isConnecting: pendingMode != nil,
-            mode:         pendingMode ?? proxyManager.currentMode
+        let waiting = proxyManager.automaticStatus.map { $0.tag == nil } ?? false
+        return StatusBarIconState(
+            isRunning: proxyManager.isRunning,
+            isConnecting: pendingMode != nil || proxyManager.preparingMode != nil || waiting,
+            mode: pendingMode ?? proxyManager.preparingMode ?? proxyManager.currentMode
         )
     }
 
@@ -135,16 +168,18 @@ class StatusMenuController: NSObject {
 
     func buildMenu() {
         let menu = NSMenu()
+        menu.autoenablesItems = false
+        let preparing = proxyManager.preparingMode != nil
 
         // Profile label
-        let profileName = profileManager.activeProfile?.name ?? "None"
-        let profileLabel = NSMenuItem(title: "Profile: \(profileName)", action: nil, keyEquivalent: "")
+        let profileName = profileManager.activeProfile?.name ?? String(localized: "None")
+        let profileLabel = NSMenuItem(title: String(format: String(localized: "Profile: %@"), profileName), action: nil, keyEquivalent: "")
         profileLabel.isEnabled = false
         menu.addItem(profileLabel)
 
         // Profiles submenu
-        let profilesItem = NSMenuItem(title: "Profiles", action: nil, keyEquivalent: "")
-        let profilesSubmenu = NSMenu(title: "Profiles")
+        let profilesItem = NSMenuItem(title: String(localized: "Profiles"), action: nil, keyEquivalent: "")
+        let profilesSubmenu = NSMenu(title: String(localized: "Profiles"))
         for profile in profileManager.profiles {
             let item = NSMenuItem(
                 title: profile.name,
@@ -159,34 +194,90 @@ class StatusMenuController: NSObject {
             profilesSubmenu.addItem(item)
         }
         if profileManager.profiles.isEmpty {
-            let empty = NSMenuItem(title: "No profiles", action: nil, keyEquivalent: "")
+            let empty = NSMenuItem(title: String(localized: "No profiles"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
             profilesSubmenu.addItem(empty)
         }
+        profilesItem.isEnabled = !preparing
         profilesItem.submenu = profilesSubmenu
         menu.addItem(profilesItem)
+
+        if let profile = profileManager.activeProfile {
+            let path = profile.path
+            let ownsSession = proxyManager.automatic?.profile == path
+            let status = ownsSession ? proxyManager.automaticStatus : nil
+            let autoItem = AutomaticRouteMenu.make(profile: path, running: proxyManager.isRunning,
+                status: status, update: { [weak self] value in
+                    guard let self, self.profileManager.activeProfile?.path == path else { return }
+                    if self.proxyManager.isRunning {
+                        guard let session = self.proxyManager.automatic, session.profile == path,
+                              let policy = value.policy else { return }
+                        session.change(to: policy)
+                    }
+                    value.save(path)
+                    self.buildMenu()
+                }, refresh: { [weak self] in
+                    guard let session = self?.proxyManager.automatic, session.profile == path else { return }
+                    session.refresh()
+                })
+            autoItem.isEnabled = !preparing
+            menu.addItem(autoItem)
+
+            let selectors = RouteSelectorStore.shared.selectors(for: path)
+            if !selectors.isEmpty {
+                let routesItem = NSMenuItem(title: String(localized: "Route"), action: nil, keyEquivalent: "")
+                let routesSubmenu = NSMenu(title: String(localized: "Route"))
+
+                if selectors.count == 1, let selector = selectors.first {
+                    addRouteOptions(selector, profile: profile, to: routesSubmenu)
+                } else {
+                    for selector in selectors {
+                        let selectorItem = NSMenuItem(title: selector.tag, action: nil, keyEquivalent: "")
+                        let selectorSubmenu = NSMenu(title: selector.tag)
+                        addRouteOptions(selector, profile: profile, to: selectorSubmenu)
+                        selectorItem.submenu = selectorSubmenu
+                        routesSubmenu.addItem(selectorItem)
+                    }
+                }
+
+                routesItem.isEnabled = !preparing
+                routesItem.submenu = routesSubmenu
+                menu.addItem(routesItem)
+            }
+        }
 
         menu.addItem(.separator())
 
         // Connection status label
         let statusTitle: String
-        if proxyManager.isRunning, let mode = proxyManager.currentMode {
-            statusTitle = "Connected · \(mode.displayName)"
+        if let mode = proxyManager.preparingMode {
+            if proxyManager.automatic?.switchingMode == true {
+                statusTitle = String(format: String(localized: "Switching to %@…"), mode.displayName)
+            } else if proxyManager.automaticStatus?.checking == true {
+                statusTitle = String(format: String(localized: "Checking routes for %@ · not connected"), mode.displayName)
+            } else {
+                statusTitle = String(localized: "Waiting for a verified route · VPN not connected")
+            }
+        } else if let status = proxyManager.automaticStatus {
+            let checking = status.checking && status.tag != nil ? String(localized: " · checking…") : ""
+            statusTitle = status.title + checking
+        } else if proxyManager.isRunning, let mode = proxyManager.currentMode {
+            statusTitle = String(format: String(localized: "Connected · %@"), mode.displayName)
         } else {
-            statusTitle = "Disconnected"
+            statusTitle = proxyManager.lastStartFailure ?? String(localized: "Disconnected")
         }
         let statusLabel = NSMenuItem(title: statusTitle, action: nil, keyEquivalent: "")
         statusLabel.isEnabled = false
         menu.addItem(statusLabel)
 
-        let hasProfile = profileManager.activeProfile != nil
+        let hasProfile = profileManager.activeProfile != nil && !preparing
         let port = profileManager.activeProfile.map { profileManager.socks5Port(for: $0) }
             ?? ProfileManager.defaultSocks5Port
         let activeMode = proxyManager.currentMode
 
         // SOCKS5 connect (always visible; checkmark when active)
         let socks5Item = NSMenuItem(
-            title: "SOCKS5  (port \(port))",
+            title: String(format: String(localized: "SOCKS5  (port %d)"), port),
             action: #selector(connectSocks5),
             keyEquivalent: ""
         )
@@ -197,7 +288,7 @@ class StatusMenuController: NSObject {
 
         // TUN connect (always visible; checkmark when active)
         let tunItem = NSMenuItem(
-            title: "TUN  (full VPN)",
+            title: String(localized: "TUN  (full VPN)"),
             action: #selector(connectTun),
             keyEquivalent: ""
         )
@@ -206,9 +297,9 @@ class StatusMenuController: NSObject {
         if activeMode == .tun { tunItem.state = .on }
         menu.addItem(tunItem)
 
-        // Disconnect (only when running)
-        if proxyManager.isRunning {
-            let disconnectItem = NSMenuItem(title: "Disconnect", action: #selector(disconnect), keyEquivalent: "")
+        if proxyManager.isRunning || preparing {
+            let title = preparing ? String(localized: "Cancel connection") : String(localized: "Disconnect")
+            let disconnectItem = NSMenuItem(title: title, action: #selector(disconnect), keyEquivalent: "")
             disconnectItem.target = self
             menu.addItem(disconnectItem)
         }
@@ -216,60 +307,164 @@ class StatusMenuController: NSObject {
         menu.addItem(.separator())
 
         // Logs
-        let logsItem = NSMenuItem(title: "Open Logs", action: #selector(openLogs), keyEquivalent: "")
+        let logsItem = NSMenuItem(title: String(localized: "Open Logs"), action: #selector(openLogs), keyEquivalent: "")
         logsItem.target = self
         menu.addItem(logsItem)
 
         // Settings
-        let settingsItem = NSMenuItem(title: "Settings...", action: #selector(openSettings), keyEquivalent: ",")
+        let settingsItem = NSMenuItem(title: String(localized: "Settings..."), action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
         // Version info
         let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
         let sbVersion = proxyManager.singBoxVersion
-        let sbPart = sbVersion.isEmpty ? "sing-box: not found" : "sing-box \(sbVersion)"
-        let versionTitle = "YurecClient \(appVersion)  ·  \(sbPart)"
+        let sbPart = sbVersion.isEmpty ? String(localized: "sing-box: not found") : "sing-box \(sbVersion)"
+        let versionTitle = "YurecClient \(appVersion) (\(build))  ·  \(sbPart)"
         let versionItem = NSMenuItem(title: versionTitle, action: nil, keyEquivalent: "")
         versionItem.isEnabled = false
         menu.addItem(versionItem)
 
         // Quit
-        let quitItem = NSMenuItem(title: "Quit", action: #selector(quitApp), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: String(localized: "Quit"), action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
-        statusItem.menu = menu
+        // A ping result can arrive while AppKit is tracking the submenu.
+        if let ping = proxyManager.automaticStatus?.metrics?.ping,
+           let row = statusItem.menu?.items.compactMap(\.submenu).flatMap(\.items)
+               .first(where: { $0.identifier == AutomaticRouteMenu.pingRow }) {
+            row.title = AutomaticRouteMenu.pingTitle(ping)
+        }
+        // AppKit continues tracking the original menu while it is open.
+        // Update that instance during startup, including the final transition
+        // from "Cancel connection" to "Disconnect" or a failed start.
+        if showingPreparation, let visible = statusItem.menu {
+            visible.removeAllItems()
+            for item in menu.items {
+                menu.removeItem(item)
+                visible.addItem(item)
+            }
+        } else {
+            statusItem.menu = menu
+        }
+        showingPreparation = preparing
+    }
+
+    private func addRouteOptions(
+        _ selector: RouteSelectorDescriptor,
+        profile: Profile,
+        to menu: NSMenu
+    ) {
+        let selected = RoutePreferences.read(profile.path).policy == nil
+            ? RouteSelectorStore.shared.selectedOption(for: selector, profileURL: profile.path)
+            : proxyManager.automaticStatus?.tag
+        for option in selector.options {
+            let item = NSMenuItem(
+                title: selector.directOptions.contains(option) ? option + String(localized: " · without VPN") : option,
+                action: #selector(selectRoute(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = RouteSelectionMenuValue(
+                profileURL: profile.path,
+                selectorTag: selector.tag,
+                option: option
+            )
+            item.state = option == selected ? .on : .off
+            menu.addItem(item)
+        }
     }
 
     // MARK: - Actions
 
     @objc private func selectProfile(_ sender: NSMenuItem) {
         guard let profile = sender.representedObject as? Profile else { return }
-        let wasRunning = proxyManager.isRunning
+        guard profile.path != profileManager.activeProfile?.path else { return }
         let previousMode = proxyManager.currentMode
-        if wasRunning { proxyManager.stop() }
-        profileManager.setActiveProfile(profile)
-        if wasRunning, let mode = previousMode {
-            let port = profileManager.socks5Port(for: profile)
-            let mode2: ConnectionMode = (mode == .tun) ? .tun : .socks5(port: port)
-            beginConnect(to: mode2, profile: profile)
+        afterStopping {
+            guard let current = self.profileManager.profiles.first(where: { $0.id == profile.id }) else { return }
+            self.profileManager.setActiveProfile(current)
+            if let mode = previousMode {
+                let port = self.profileManager.socks5Port(for: current)
+                self.beginConnect(to: mode == .tun ? .tun : .socks5(port: port), profile: current)
+            }
+        }
+    }
+
+    private func afterStopping(_ action: @escaping () -> Void) {
+        guard proxyManager.preparingMode == nil else { return }
+        guard proxyManager.isRunning else { action(); return }
+        let path = profileManager.activeProfile?.path
+        Task { @MainActor in
+            guard await proxyManager.stopForRestart() else {
+                if !proxyManager.isRunning { showStartFailureAlert() }
+                return
+            }
+            guard profileManager.activeProfile?.path == path else { return }
+            action()
+        }
+    }
+
+    @objc private func selectRoute(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? RouteSelectionMenuValue,
+              let profile = profileManager.activeProfile,
+              profile.path.standardizedFileURL == value.profileURL.standardizedFileURL else {
+            return
+        }
+
+        let selectors = RouteSelectorStore.shared.selectors(for: profile.path)
+        guard let selector = selectors.first(where: { $0.tag == value.selectorTag }),
+              selector.options.contains(value.option),
+              RoutePreferences.read(profile.path).policy != nil ||
+                RouteSelectorStore.shared.selectedOption(for: selector, profileURL: profile.path) != value.option else {
+            return
+        }
+
+        let previousMode = proxyManager.currentMode
+        if previousMode != nil {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Switch to a manual route?")
+            alert.informativeText = String(localized: "This turns off automatic routing and briefly disconnects the VPN.")
+            alert.addButton(withTitle: String(localized: "Switch"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        afterStopping {
+            guard self.profileManager.activeProfile?.path == profile.path,
+                  RouteSelectorStore.shared.selectors(for: profile.path).contains(selector) else { return }
+            var preferences = RoutePreferences.read(profile.path)
+            preferences.policy = nil
+            preferences.save(profile.path)
+            RouteSelectorStore.shared.setSelectedOption(
+                value.option, selectorTag: value.selectorTag, profileURL: profile.path
+            )
+            self.buildMenu()
+            if let mode = previousMode { self.beginConnect(to: mode, profile: profile) }
         }
     }
 
     @objc private func connectSocks5() {
         guard let profile = profileManager.activeProfile else { showNoProfileAlert(); return }
         if case .socks5 = proxyManager.currentMode { return }
-        if proxyManager.isRunning { proxyManager.stop() }
         let port = profileManager.socks5Port(for: profile)
-        beginConnect(to: .socks5(port: port), profile: profile)
+        connect(to: .socks5(port: port), profile: profile)
     }
 
     @objc private func connectTun() {
         guard let profile = profileManager.activeProfile else { showNoProfileAlert(); return }
         if proxyManager.currentMode == .tun { return }
-        if proxyManager.isRunning { proxyManager.stop() }
-        beginConnect(to: .tun, profile: profile)
+        connect(to: .tun, profile: profile)
+    }
+
+    private func connect(to mode: ConnectionMode, profile: Profile) {
+        guard proxyManager.preparingMode == nil else { return }
+        guard proxyManager.isRunning else { beginConnect(to: mode, profile: profile); return }
+        Task { @MainActor in
+            if !(await proxyManager.switchMode(to: mode, profilePath: profile.path.path)),
+               !proxyManager.isRunning { showStartFailureAlert() }
+        }
     }
 
     @objc private func disconnect() {
@@ -284,10 +479,11 @@ class StatusMenuController: NSObject {
     private func beginConnect(to mode: ConnectionMode, profile: Profile) {
         pendingMode = mode
         applyIconState(derivedState())
-        proxyManager.start(profilePath: profile.path.path, mode: mode)
-        if !proxyManager.isRunning {
-            pendingMode = nil
+        let started = proxyManager.start(profilePath: profile.path.path, mode: mode)
+        pendingMode = nil
+        if !started {
             applyIconState(derivedState())
+            showStartFailureAlert()
         }
     }
 
@@ -311,8 +507,18 @@ class StatusMenuController: NSObject {
 
     private func showNoProfileAlert() {
         let alert = NSAlert()
-        alert.messageText = "No Profile Selected"
-        alert.informativeText = "Please create or select a profile in Settings before enabling."
+        alert.messageText = String(localized: "No Profile Selected")
+        alert.informativeText = String(localized: "Please create or select a profile in Settings before enabling.")
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
+    private func showStartFailureAlert() {
+        guard let message = proxyManager.lastStartFailure else { return }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Connection Not Started")
+        alert.informativeText = message
         alert.alertStyle = .warning
         alert.addButton(withTitle: "OK")
         alert.runModal()

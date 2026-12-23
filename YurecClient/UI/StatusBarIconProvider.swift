@@ -38,10 +38,12 @@ enum StatusBarIconProvider {
         switch state {
         case .off:
             return "power"
-        case .tunnel, .connectingTunnel:
+        case .connectingTunnel, .connectingSocks:
+            return "hourglass"
+        case .tunnel:
             // lock.fill — strong, unambiguous "protected" silhouette
             return "lock.fill"
-        case .socks, .connectingSocks:
+        case .socks:
             // arrow.triangle.branch — visual metaphor for selective routing / proxy
             return "arrow.triangle.branch"
         case .error:

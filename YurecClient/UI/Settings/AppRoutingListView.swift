@@ -47,6 +47,7 @@ struct AppRoutingListView: View {
                     .tag(entry.id)
             }
             .listStyle(.plain)
+            .scrollIndicators(.visible)
             .frame(minHeight: 56)
         }
     }
@@ -97,11 +98,13 @@ private struct AppRoutingRowView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(entry.displayName)
+                    .lineLimit(1).truncationMode(.middle)
                     .font(.body)
                 // Show the process name only when it differs from the display name —
                 // it's the technical identifier sing-box uses, useful for power users.
                 if entry.processName != entry.displayName {
                     Text(entry.processName)
+                        .lineLimit(1).truncationMode(.middle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -118,9 +121,9 @@ private struct AppRoutingRowView: View {
 /// (compared to `existing`) are silently filtered out.
 func pickAppsForRouting(existing: [AppRoutingEntry]) -> [AppRoutingEntry] {
     let panel = NSOpenPanel()
-    panel.title = "Select Applications or Executables to Route via VPN"
-    panel.prompt = "Add"
-    panel.message = "Choose .app bundles or plain executables (e.g. /usr/local/bin/claude)"
+    panel.title = String(localized: "Select Applications or Executables to Route via VPN")
+    panel.prompt = String(localized: "Add")
+    panel.message = String(localized: "Choose .app bundles or plain executables (e.g. /usr/local/bin/claude)")
     panel.allowsMultipleSelection = true
     panel.canChooseFiles = true
     panel.canChooseDirectories = false

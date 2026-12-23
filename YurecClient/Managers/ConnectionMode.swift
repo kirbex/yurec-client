@@ -6,8 +6,8 @@ enum ConnectionMode: Equatable {
 
     var displayName: String {
         switch self {
-        case .tun:              return "TUN (Full VPN)"
-        case .socks5(let p):   return "SOCKS5 (port \(p))"
+        case .tun:              return String(localized: "TUN (Full VPN)")
+        case .socks5(let p):   return String(format: String(localized: "SOCKS5 (port %d)"), p)
         }
     }
 

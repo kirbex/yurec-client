@@ -7,9 +7,12 @@ class SettingsWindowController: NSWindowController {
     private init() {
         let hostingController = NSHostingController(rootView: SettingsView())
         let window = NSWindow(contentViewController: hostingController)
-        window.title = "Settings"
+        window.title = String(localized: "Settings")
         window.styleMask = [.titled, .closable, .resizable]
-        window.setContentSize(NSSize(width: 500, height: 400))
+        window.contentMinSize = NSSize(width: 640, height: 430)
+        let bounds = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1000, height: 760)
+        window.setContentSize(NSSize(width: min(820, bounds.width - 32),
+                                     height: min(590, bounds.height - 64)))
         window.center()
         super.init(window: window)
     }

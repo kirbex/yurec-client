@@ -32,6 +32,8 @@ struct GeneralTabView: View {
             Section("sing-box Binary") {
                 HStack {
                     TextField("Path (leave empty for auto-detect)", text: $binaryPath)
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
                         .onChange(of: binaryPath) { value in
                             ProxyManager.shared.updateBinaryPath(value)
                         }
@@ -49,7 +51,7 @@ struct GeneralTabView: View {
                         onAdd: addGlobalApp,
                         onRemove: { routingStore.removeGlobal(id: $0) }
                     )
-                    .frame(minHeight: 100)
+                    .frame(height: 170)
 
                     reconnectNoteIfNeeded
                 }
@@ -114,7 +116,7 @@ struct GeneralTabView: View {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.title = "Select sing-box binary"
+        panel.title = String(localized: "Select sing-box binary")
         if panel.runModal() == .OK, let url = panel.url {
             binaryPath = url.path
             ProxyManager.shared.updateBinaryPath(url.path)
@@ -136,10 +138,10 @@ struct GeneralTabView: View {
     // MARK: - Log helpers
 
     private var logFileSizeString: String {
-        if logFileSize <= 0 { return "empty" }
-        if logFileSize < 1024 { return "\(logFileSize) B" }
-        if logFileSize < 1024 * 1024 { return String(format: "%.1f KB", Double(logFileSize) / 1024) }
-        return String(format: "%.1f MB", Double(logFileSize) / 1024 / 1024)
+        if logFileSize <= 0 { return String(localized: "empty") }
+        if logFileSize < 1024 { return String(format: String(localized: "%d B"), logFileSize) }
+        if logFileSize < 1024 * 1024 { return String(format: String(localized: "%.1f KB"), Double(logFileSize) / 1024) }
+        return String(format: String(localized: "%.1f MB"), Double(logFileSize) / 1024 / 1024)
     }
 
     private func refreshLogFileSize() {
