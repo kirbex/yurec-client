@@ -54,6 +54,15 @@ final class AutomaticConnection {
         runtime = try link.runtime(data, selector: catalog.selector)
     }
 
+    /// The first status with a tag is emitted only after the verified worker
+    /// starts listening. Recheck the snapshot before handing off to the OS.
+    var readySupervisor: Int32? {
+        guard timer != nil, state.tag != nil, let network,
+              currentNetwork()?.1 == network, (try? Data(contentsOf: profile)) == source,
+              let worker, worker.ready else { return nil }
+        return worker.supervisorPID
+    }
+
     func begin(_ handler: @escaping (AutoStatus) -> Void) {
         onStatus = handler
         handler(state)

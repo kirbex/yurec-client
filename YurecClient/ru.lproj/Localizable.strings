@@ -22,6 +22,7 @@
 "Automatic routes · " = "Автовыбор · ";
 "Automatic routing needs a working sing-box executable." = "Для автовыбора нужен работающий sing-box.";
 "Browse..." = "Выбрать…";
+"Cancel connection" = "Отменить подключение";
 "Cancel" = "Отмена";
 "Cannot prepare the selected TUN configuration." = "Не удаётся подготовить конфигурацию TUN.";
 "Cannot prepare the selected route." = "Не удаётся подготовить выбранный маршрут.";
@@ -29,6 +30,7 @@
 "Changes take effect after reconnecting SOCKS5." = "Изменения вступят в силу после переподключения SOCKS5.";
 "Channel unavailable · retrying" = "Канал недоступен · пробуем снова";
 "Check now" = "Проверить сейчас";
+"Checking routes · VPN not connected" = "Проверяем маршруты · VPN ещё не подключён";
 "Checking…" = "Идёт проверка…";
 "Checks about once a minute · IP may change" = "Проверка раз в минуту · IP может измениться";
 "Choose .app bundles or plain executables (e.g. /usr/local/bin/claude)" = "Выберите приложения .app или исполняемые файлы";
@@ -39,6 +41,7 @@
 "Confirming exit country…" = "Проверяем страну выхода…";
 "Connected · %@" = "Подключено · %@";
 "Connection Not Started" = "Не удалось подключиться";
+"Connection settings changed. Please reconnect." = "Настройки подключения изменились. Подключитесь заново.";
 "Could not start the local automatic routing channel." = "Не удалось запустить локальный канал автовыбора.";
 "Create" = "Создать";
 "Current size:" = "Размер";
@@ -128,6 +131,7 @@
 "The log file is cleared at the start of the next session when the limit is exceeded." = "При превышении лимита журнал очистится при следующем подключении.";
 "The previous connection is still stopping. Please reconnect." = "Предыдущее подключение ещё завершается. Подключитесь повторно.";
 "The profile changed during download. Review it before updating again." = "Во время загрузки профиль изменился. Проверьте его и повторите обновление.";
+"The route worker stopped or another sing-box session started. Please reconnect." = "Маршрут остановлен или запущен другой sing-box. Подключитесь заново.";
 "The selected profile could not be transformed for SOCKS5 mode." = "Не удалось подготовить профиль для режима SOCKS5.";
 "The selected profile is not a valid sing-box JSON object." = "Выбранный файл не содержит корректный профиль sing-box в формате JSON.";
 "The selected route disappeared. Check the new profile default in Route." = "Выбранный маршрут исчез из подписки. Проверьте выбор в меню «Маршрут».";
@@ -142,6 +146,7 @@
 "Use a name of 1–80 characters without URLs, line breaks or control characters." = "Введите от 1 до 80 символов без ссылок, переносов строк и управляющих символов.";
 "Use subscription name" = "Название из подписки";
 "Use up to 64 characters on one line." = "Введите до 64 символов в одну строку.";
+"Waiting for a verified route · VPN not connected" = "Ожидаем рабочий маршрут · VPN не подключён";
 "YurecClient already owns a running sing-box session." = "В YurecClient уже запущен sing-box.";
 "empty" = "пусто";
 "inherited" = "из общего списка";

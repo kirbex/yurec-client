@@ -22,6 +22,7 @@
 "Automatic routes · " = "Automatic routes · ";
 "Automatic routing needs a working sing-box executable." = "Automatic routing needs a working sing-box executable.";
 "Browse..." = "Browse...";
+"Cancel connection" = "Cancel connection";
 "Cancel" = "Cancel";
 "Cannot prepare the selected TUN configuration." = "Cannot prepare the selected TUN configuration.";
 "Cannot prepare the selected route." = "Cannot prepare the selected route.";
@@ -29,6 +30,7 @@
 "Changes take effect after reconnecting SOCKS5." = "Changes take effect after reconnecting SOCKS5.";
 "Channel unavailable · retrying" = "Channel unavailable · retrying";
 "Check now" = "Check now";
+"Checking routes · VPN not connected" = "Checking routes · VPN not connected";
 "Checking…" = "Checking…";
 "Checks about once a minute · IP may change" = "Checks about once a minute · IP may change";
 "Choose .app bundles or plain executables (e.g. /usr/local/bin/claude)" = "Choose .app bundles or plain executables (e.g. /usr/local/bin/claude)";
@@ -39,6 +41,7 @@
 "Confirming exit country…" = "Confirming exit country…";
 "Connected · %@" = "Connected · %@";
 "Connection Not Started" = "Connection Not Started";
+"Connection settings changed. Please reconnect." = "Connection settings changed. Please reconnect.";
 "Could not start the local automatic routing channel." = "Could not start the local automatic routing channel.";
 "Create" = "Create";
 "Current size:" = "Current size:";
@@ -128,6 +131,7 @@
 "The log file is cleared at the start of the next session when the limit is exceeded." = "The log file is cleared at the start of the next session when the limit is exceeded.";
 "The previous connection is still stopping. Please reconnect." = "The previous connection is still stopping. Please reconnect.";
 "The profile changed during download. Review it before updating again." = "The profile changed during download. Review it before updating again.";
+"The route worker stopped or another sing-box session started. Please reconnect." = "The route worker stopped or another sing-box session started. Please reconnect.";
 "The selected profile could not be transformed for SOCKS5 mode." = "The selected profile could not be transformed for SOCKS5 mode.";
 "The selected profile is not a valid sing-box JSON object." = "The selected profile is not a valid sing-box JSON object.";
 "The selected route disappeared. Check the new profile default in Route." = "The selected route disappeared. Check the new profile default in Route.";
@@ -142,6 +146,7 @@
 "Use a name of 1–80 characters without URLs, line breaks or control characters." = "Use a name of 1–80 characters without URLs, line breaks or control characters.";
 "Use subscription name" = "Use subscription name";
 "Use up to 64 characters on one line." = "Use up to 64 characters on one line.";
+"Waiting for a verified route · VPN not connected" = "Waiting for a verified route · VPN not connected";
 "YurecClient already owns a running sing-box session." = "YurecClient already owns a running sing-box session.";
 "empty" = "empty";
 "inherited" = "inherited";

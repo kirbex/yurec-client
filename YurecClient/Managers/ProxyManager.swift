@@ -12,6 +12,7 @@ class ProxyManager: ObservableObject {
     @Published private(set) var lastStartFailure: String?
 
     @Published private(set) var automaticStatus: AutoStatus?
+    @Published private(set) var preparingMode: ConnectionMode?
     private(set) var automatic: AutomaticConnection?
 
     private(set) var currentProfilePath: String?
@@ -32,7 +33,7 @@ class ProxyManager: ObservableObject {
         print("[YurecClient] ProxyManager.init: binaryPath=\(binaryPath)")
         setupSignalHandlers()
         setupAtExit()
-        DispatchQueue.global(qos: .utility).async { self.fetchSingBoxVersion() }
+        fetchSingBoxVersion()
         print("[YurecClient] ProxyManager.init: done")
     }
 
@@ -68,7 +69,7 @@ class ProxyManager: ObservableObject {
         UserDefaults.standard.set(path, forKey: "yurecBinaryPath")
         binaryPath = path.isEmpty ? resolveBinaryPath() : path
         singBoxVersion = ""
-        DispatchQueue.global(qos: .utility).async { self.fetchSingBoxVersion() }
+        fetchSingBoxVersion()
     }
 
     var currentBinaryPath: String { binaryPath }
@@ -76,21 +77,30 @@ class ProxyManager: ObservableObject {
     /// Cached sing-box version string, e.g. "1.13.12". Empty if binary not found or not yet queried.
     @Published private(set) var singBoxVersion: String = ""
 
-    /// Runs `sing-box version` once and caches the result in `singBoxVersion`.
-    func fetchSingBoxVersion() {
+    // A concurrent version query is not a running VPN. Launch and track
+    // these processes on the main queue alongside session ownership checks.
+    private var versionQueries: [Process] = []
+
+    private func fetchSingBoxVersion() {
+        let path = binaryPath
         let task = Process()
-        task.executableURL = URL(fileURLWithPath: binaryPath)
+        task.executableURL = URL(fileURLWithPath: path)
         task.arguments = ["version"]
         let pipe = Pipe()
         task.standardOutput = pipe
-        task.standardError = Pipe()
+        task.standardError = FileHandle.nullDevice
         guard (try? task.run()) != nil else { return }
-        task.waitUntilExit()
-        let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        // First line: "sing-box version 1.13.12"
-        if let firstLine = out.split(separator: "\n").first,
-           let ver = firstLine.split(separator: " ").last {
-            DispatchQueue.main.async { self.singBoxVersion = String(ver) }
+        versionQueries.append(task)
+        DispatchQueue.global(qos: .utility).async {
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            DispatchQueue.main.async {
+                self.versionQueries.removeAll { $0 === task }
+                guard path == self.binaryPath, task.terminationStatus == 0,
+                      let line = String(data: data, encoding: .utf8)?.split(separator: "\n").first,
+                      let version = line.split(separator: " ").last else { return }
+                self.singBoxVersion = String(version)
+            }
         }
     }
 
@@ -106,6 +116,8 @@ class ProxyManager: ObservableObject {
 
     @discardableResult
     func start(profilePath: String, mode: ConnectionMode = .tun) -> Bool {
+        // A repeated click must not tear down the pending selection.
+        guard preparingMode == nil else { return false }
         lastStartFailure = nil
         guard !isRunning else {
             return failStart(String(localized: "YurecClient already owns a running sing-box session."))
@@ -140,6 +152,42 @@ class ProxyManager: ObservableObject {
             session = nil
         }
 
+        guard let session else { return launch(profilePath: profilePath, mode: mode, session: nil) }
+
+        // Probes and the selected worker run as the user. Installing the TUN
+        // before the listener exists would reset the first browser requests.
+        automatic = session
+        preparingMode = mode
+        currentProfilePath = profilePath
+        let expectedBinary = binaryPath
+        session.begin { [weak self, weak session] status in
+            guard let self, let session, self.automatic === session else { return }
+            self.automaticStatus = status
+            guard self.preparingMode != nil, status.tag != nil else { return }
+            guard self.binaryPath == expectedBinary,
+                  ProfileManager.shared.activeProfile?.path.path == profilePath,
+                  RoutePreferences.read(url).policy == preferences.policy,
+                  let supervisor = session.readySupervisor else {
+                self.failStart(String(localized: "Connection settings changed. Please reconnect."))
+                return
+            }
+            // Another client may have started while the checks were in flight.
+            // Only the child of this still-running supervisor is our worker.
+            guard ProcessOwnershipPolicy.permitsActivation(
+                workerPIDs: self.pgrepSingBox(parent: supervisor),
+                discoveredPIDs: self.pgrepSingBox()
+            ) else {
+                self.failStart(String(localized: "The route worker stopped or another sing-box session started. Please reconnect."))
+                return
+            }
+            self.preparingMode = nil
+            _ = self.launch(profilePath: profilePath, mode: mode, session: session)
+        }
+        return true
+    }
+
+    private func launch(profilePath: String, mode: ConnectionMode, session: AutomaticConnection?) -> Bool {
+        let url = URL(fileURLWithPath: profilePath)
         let runtime: Data?
         do {
             runtime = try session?.runtime ?? RouteSelectorStore.shared.runtime(for: url)
@@ -278,18 +326,21 @@ class ProxyManager: ObservableObject {
                 SystemProxyHelper.enableSOCKS5(port: port)
             }
         }
-        automatic = session
-        session?.begin { [weak self] status in self?.automaticStatus = status }
         return true
     }
 
     private func stopAutomatic() {
+        preparingMode = nil
         automatic?.stop()
         automatic = nil
         automaticStatus = nil
     }
 
     func stop() {
+        if preparingMode != nil {
+            cleanupMode()
+            return
+        }
         guard isRunning else { return }
         // Stop only the process launched and tracked by this application.
         // Never enumerate and terminate every sing-box process on the host.
@@ -310,18 +361,18 @@ class ProxyManager: ObservableObject {
     /// block the main thread, kill a foreign process, or replace a newer session.
     @MainActor
     func stopForRestart() async -> Bool {
-        guard isRunning else { return true }
+        guard isRunning || preparingMode != nil else { return true }
         let previous = runningProcess
         stop()
         let deadline = ProcessInfo.processInfo.systemUptime + 6
         while previous?.isRunning == true || !pgrepSingBox().isEmpty {
-            guard !isRunning, !Task.isCancelled else { return false }
+            guard !isRunning, preparingMode == nil, !Task.isCancelled else { return false }
             guard ProcessInfo.processInfo.systemUptime < deadline else {
                 return failStart(String(localized: "The previous connection is still stopping. Please reconnect."))
             }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        return !isRunning && !Task.isCancelled
+        return !isRunning && preparingMode == nil && !Task.isCancelled
     }
 
     private func cleanupMode() {
@@ -354,17 +405,20 @@ class ProxyManager: ObservableObject {
 
     /// Returns PIDs of all running sing-box processes via pgrep.
     /// More reliable than sysctl from a GUI app context.
-    private func pgrepSingBox() -> [Int32] {
+    private func pgrepSingBox(parent: Int32? = nil) -> [Int32] {
+        let queries = Set(versionQueries.filter(\.isRunning).map(\.processIdentifier))
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        task.arguments = ["-x", "sing-box"]
+        task.arguments = (parent.map { ["-P", String($0)] } ?? []) + ["-x", "sing-box"]
         let pipe = Pipe()
         task.standardOutput = pipe
         task.standardError = Pipe()
         try? task.run()
         task.waitUntilExit()
         let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return out.split(separator: "\n").compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
+        return out.split(separator: "\n")
+            .compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
+            .filter { !queries.contains($0) }
     }
 
     /// Returns true if something is actively listening on 127.0.0.1:port.

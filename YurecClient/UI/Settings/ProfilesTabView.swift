@@ -31,7 +31,7 @@ struct ProfilesTabView: View {
 
     private var selectedIsConnected: Bool {
         guard let profile = selectedProfile else { return false }
-        return proxy.isRunning && proxy.currentProfilePath == profile.path.path
+        return (proxy.isRunning || proxy.preparingMode != nil) && proxy.currentProfilePath == profile.path.path
     }
 
     var body: some View {
@@ -219,6 +219,7 @@ struct ProfilesTabView: View {
                 } else {
                     Button("Update") { refreshSubscription(profile) }
                         .accessibilityIdentifier("profiles.refresh")
+                        .disabled(proxy.preparingMode != nil && selectedIsConnected)
                         .controlSize(.small)
                         .disabled(refreshingProfileID != nil)
                 }

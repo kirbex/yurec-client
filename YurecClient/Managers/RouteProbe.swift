@@ -76,6 +76,9 @@ struct LocalRouteLink {
         channel["tag"] = selector
         channel["server"] = "127.0.0.1"
         channel["server_port"] = port
+        // Explicitly keep the encrypted hop on loopback when a TUN
+        // profile selects a different default interface for other outbounds.
+        channel["bind_interface"] = "lo0"
         // Preserve other routes and DNS detours exactly as defined by the user.
         nodes[index] = channel
         root["outbounds"] = nodes
@@ -152,6 +155,7 @@ final class RouteCore {
     }
 
     var ready: Bool { task.isRunning && LocalPort.ready(port) }
+    var supervisorPID: Int32? { task.isRunning ? task.processIdentifier : nil }
 
     func stop() {
         try? pipe.fileHandleForWriting.close()

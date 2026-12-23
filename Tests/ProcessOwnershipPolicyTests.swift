@@ -7,6 +7,12 @@ private enum ProcessOwnershipPolicyTests {
         rejectsAnAlreadyOwnedSession()
         rejectsExternalSessionsWithoutAdoptingThem()
         terminatesOnlyTheOwnedProcess()
+        let permits = ProcessOwnershipPolicy.permitsActivation
+        expect(permits([101], [101]), "verified worker can be activated")
+        expect(!permits([101], [101, 202]), "a new external session blocks activation")
+        expect(!permits([101], []), "worker stopped during the ownership check")
+        expect(!permits([], []), "cannot start without a worker")
+        expect(!permits([101, 202], [101, 202]), "ambiguous worker ownership")
         print("Process ownership policy tests passed")
     }
 

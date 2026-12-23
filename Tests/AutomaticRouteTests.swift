@@ -193,6 +193,7 @@ private enum AutomaticRouteTests {
         let nodes = root["outbounds"] as! [Object]
         precondition(nodes[0]["tag"] as? String == catalog.selector && nodes[0]["type"] as? String == "shadowsocks")
         precondition(nodes[0]["server"] as? String == "127.0.0.1")
+        precondition(nodes[0]["bind_interface"] as? String == "lo0")
         let probe = RouteProbe(port: 40001, password: UUID().uuidString)
         for route in catalog.routes {
             let worker = link.worker(route, interface: "lo0")

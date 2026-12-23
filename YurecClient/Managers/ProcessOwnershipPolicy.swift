@@ -28,6 +28,12 @@ struct ProcessOwnershipPolicy {
         return .allowed
     }
 
+    /// During automatic startup the only permitted core is the verified
+    /// worker owned by the session's supervisor. It must still be present.
+    static func permitsActivation(workerPIDs: [Int32], discoveredPIDs: [Int32]) -> Bool {
+        workerPIDs.count == 1 && Set(workerPIDs) == Set(discoveredPIDs)
+    }
+
     static func terminationTargets(ownedPID: Int32?) -> [Int32] {
         ownedPID.map { [$0] } ?? []
     }

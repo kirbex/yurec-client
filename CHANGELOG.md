@@ -21,9 +21,11 @@
 
 ### Automatic routes
 
+- Verify the route and start the local worker before activating TUN or SOCKS5.
+  Show a cancellable waiting state and keep the local connection on loopback.
+- Ignore this app’s own version query when checking for another sing-box session.
 - Move optional country hints and custom groups to Settings → Profiles → Route labels.
   The menu now lists routing modes without a second copy of the manual route list.
-
 - Added optional profile-based failover, strict and preferred exit countries,
   custom groups and latency-based selection. The original profile stays intact.
 - Latency mode keeps valid samples if one measurement service fails and

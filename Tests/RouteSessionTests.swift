@@ -58,8 +58,18 @@ private enum RouteSessionTests {
         defer { session.stop() }
         func listening() -> Bool { LocalPort.ready(session.link.port) }
 
-        session.begin { status = $0 }
+        // The menu and the outer connection must never observe a candidate as
+        // usable before its worker is listening.
+        var firstActivation = 0
+        session.begin { current in
+            status = current
+            if current.tag != nil, firstActivation == 0 {
+                precondition(session.readySupervisor != nil && listening())
+                firstActivation += 1
+            }
+        }
         initial.waitForProbe()
+        precondition(firstActivation == 0 && session.readySupervisor == nil && !listening())
         session.change(to: .only("DE"))
         // Finish the old probe before allowing the new one to complete.
         gate.waitForProbe()
@@ -68,9 +78,11 @@ private enum RouteSessionTests {
         gate.complete()
         spin { status.tag == "DE-1" && listening() }
 
+        precondition(firstActivation == 1)
         session.refresh()
         gate.waitForProbe()
         identity = nil
+        precondition(session.readySupervisor == nil, "network changed during startup")
         gate.complete()
         spin { !listening() && status.title.contains("network") }
         identity = "second"
@@ -112,6 +124,17 @@ private enum RouteSessionTests {
         let final = status
         gate.complete()
         precondition(status == final && !listening(), "late completion restarted a stopped session")
+        precondition(session.readySupervisor == nil)
+
+        let cancelled = Gate()
+        let other = try AutomaticConnection(profile: path, binary: binary, preferences: .init(),
+                                            policy: .only("JP"), network: { ("lo0", "third") },
+                                            probe: cancelled.probe)
+        other.begin { precondition($0.tag == nil, "cancelled selection was activated") }
+        cancelled.waitForProbe()
+        other.stop()
+        cancelled.complete()
+        precondition(other.readySupervisor == nil && !LocalPort.ready(other.link.port))
         print("Session passed: policy change, network loss and return, changed profile and late result after stop")
     }
 }
