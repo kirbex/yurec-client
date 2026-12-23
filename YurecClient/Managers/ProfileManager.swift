@@ -175,6 +175,9 @@ class ProfileManager: ObservableObject {
         // standardized file URL may differ after removal of the final component.
         let nameKey = displayNameKey(for: profile.path)
         try FileManager.default.removeItem(at: profile.path)
+        RouteSelectorStore(defaults: defaults).clear(for: profile.path)
+        RoutePreferences().save(profile.path, defaults: defaults)
+        defaults.removeObject(forKey: "socks5Port_\(profile.path.absoluteString)")
         setSubscriptionURL(nil, for: profile)
         defaults.removeObject(forKey: nameKey)
         loadProfiles()

@@ -79,7 +79,7 @@ struct ProfilesTabView: View {
         .alert("Error", isPresented: $showError, presenting: errorMessage) { _ in
             Button("OK") {}
         } message: { msg in Text(msg) }
-        .alert("Import Profiles", isPresented: $showImportResult) {
+        .alert("Profiles", isPresented: $showImportResult) {
             Button("OK") {}
         } message: {
             Text(importResultMessage)
@@ -379,13 +379,35 @@ struct ProfilesTabView: View {
 
     private func refreshSubscription(_ profile: Profile) {
         refreshingProfileID = profile.id
-        Task {
+        let store = RouteSelectorStore.shared
+        let before = store.persistedSelectionSnapshot(for: store.selectors(for: profile.path), profileURL: profile.path)
+        Task { @MainActor in
+            defer { refreshingProfileID = nil }
             do {
                 try await profileManager.refreshProfile(profile)
-            } catch {
-                await MainActor.run { present(error) }
-            }
-            await MainActor.run { refreshingProfileID = nil }
+                let fallbacks = store.reconcileSelectionsAfterRefresh(
+                    previousSelections: before, refreshedSelectors: store.selectors(for: profile.path),
+                    profileURL: profile.path
+                )
+                if proxy.currentProfilePath == profile.path.path, let mode = proxy.currentMode {
+                    if let automatic = proxy.automatic {
+                        // Do not silently relax the country policy or replace the outer tunnel.
+                        try automatic.reloadSubscription()
+                        return
+                    }
+                    guard await proxy.stopForRestart(),
+                          profileManager.activeProfile?.path == profile.path,
+                          proxy.start(profilePath: profile.path.path, mode: mode) else {
+                        errorMessage = proxy.lastStartFailure ?? String(localized: "Subscription updated. Please reconnect.")
+                        showError = true
+                        return
+                    }
+                }
+                if !fallbacks.isEmpty {
+                    importResultMessage = String(localized: "The selected route disappeared. Check the new profile default in Route.")
+                    showImportResult = true
+                }
+            } catch { present(error) }
         }
     }
 

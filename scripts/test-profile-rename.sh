@@ -9,6 +9,8 @@ trap 'rm -rf "$test_dir"' EXIT
 xcrun swiftc -parse-as-library -module-cache-path "${SWIFT_MODULE_CACHE_PATH:-$test_dir/modules}" \
     -framework AppKit -framework IOKit \
     "$repo_root/YurecClient/Managers/ProfileManager.swift" \
+    "$repo_root/YurecClient/Managers/RouteCatalog.swift" \
+    "$repo_root/YurecClient/Managers/RouteSelectorStore.swift" \
     "$repo_root/YurecClient/Managers/SubscriptionParser.swift" \
     "$repo_root/Tests/ProfileRenameTests.swift" \
     -o "$test_dir/tests"

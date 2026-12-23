@@ -21,7 +21,7 @@ final class AutomaticConnection {
     private let currentNetwork: Network
     private let probe: Probe
     private let binary: URL
-    private let source: Data
+    private var source: Data
     private var routes: [AutoRoute]
     private var choice: RouteSelection
     private var worker: RouteCore?
@@ -68,6 +68,28 @@ final class AutomaticConnection {
         next = .distantPast
         lastDeep = .distantPast
         tick(force: true)
+    }
+
+    /// Only replace the candidate pool while the outer tunnel can safely
+    /// retain its rules. A changed selector, DNS or routing requires a restart.
+    func reloadSubscription() throws {
+        let data = try Data(contentsOf: profile)
+        guard data != source else { return }
+        reset()
+        state = AutoStatus(title: "Profile changed · reconnect")
+        let preferences = RoutePreferences.read(profile)
+        guard let old = RouteCatalog(source, preferences: preferences),
+              let updated = RouteCatalog(data, preferences: preferences),
+              old.selector == updated.selector,
+              !choice.eligible(updated.routes).isEmpty,
+              let previous = try JSONSerialization.jsonObject(with: source) as? AutoRoute.Object,
+              let next = try JSONSerialization.jsonObject(with: data) as? AutoRoute.Object,
+              NSDictionary(dictionary: previous.filter { $0.key != "outbounds" })
+                .isEqual(to: next.filter { $0.key != "outbounds" }) else { throw AutoRouteError.invalidProfile }
+        source = data
+        routes = updated.routes
+        state = AutoStatus(title: "Selecting a route…")
+        tick()
     }
 
     func change(to policy: RoutePolicy) {

@@ -14,6 +14,7 @@
 		92316B8C981842CBB3C3F330 /* RouteProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F0CFF025E74457782B14A37 /* RouteProbe.swift */; };
 		4FB079A56C71445082FC8B6A /* RouteSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8474AD462D8443DE87C89DB9 /* RouteSelection.swift */; };
 		19DA181789D74817B1F5762C /* RouteCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A75CA27A56A4A51BFD2D1E5 /* RouteCatalog.swift */; };
+		4EBE16FC896C4063A83106EF /* RouteSelectorStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 256CB68033E24463861EEE19 /* RouteSelectorStore.swift */; };
 		E666872F94DF4A9D8942E8BC /* ProfileManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54CAB959812E41B2A0FE2CB8 /* ProfileManager.swift */; };
 		1031B39DB1DC4F919B49D922 /* LaunchAtLoginManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2754E362DC0A479EBDA9F4C1 /* LaunchAtLoginManager.swift */; };
 		F0E413CBEE6F4C5986B41A6C /* StatusMenuController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59B258D39FD142ABBA8BF27E /* StatusMenuController.swift */; };
@@ -49,6 +50,7 @@
 		6F0CFF025E74457782B14A37 /* RouteProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteProbe.swift; sourceTree = "<group>"; };
 		8474AD462D8443DE87C89DB9 /* RouteSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteSelection.swift; sourceTree = "<group>"; };
 		1A75CA27A56A4A51BFD2D1E5 /* RouteCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteCatalog.swift; sourceTree = "<group>"; };
+		256CB68033E24463861EEE19 /* RouteSelectorStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteSelectorStore.swift; sourceTree = "<group>"; };
 		54CAB959812E41B2A0FE2CB8 /* ProfileManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileManager.swift; sourceTree = "<group>"; };
 		2754E362DC0A479EBDA9F4C1 /* LaunchAtLoginManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLoginManager.swift; sourceTree = "<group>"; };
 		59B258D39FD142ABBA8BF27E /* StatusMenuController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusMenuController.swift; sourceTree = "<group>"; };
@@ -141,6 +143,7 @@
 				6F0CFF025E74457782B14A37 /* RouteProbe.swift */,
 				8474AD462D8443DE87C89DB9 /* RouteSelection.swift */,
 				1A75CA27A56A4A51BFD2D1E5 /* RouteCatalog.swift */,
+				256CB68033E24463861EEE19 /* RouteSelectorStore.swift */,
 				54CAB959812E41B2A0FE2CB8 /* ProfileManager.swift */,
 				2754E362DC0A479EBDA9F4C1 /* LaunchAtLoginManager.swift */,
 				BB0002000000000000000001 /* SudoersManager.swift */,
@@ -262,6 +265,7 @@
 				92316B8C981842CBB3C3F330 /* RouteProbe.swift in Sources */,
 				4FB079A56C71445082FC8B6A /* RouteSelection.swift in Sources */,
 				19DA181789D74817B1F5762C /* RouteCatalog.swift in Sources */,
+				4EBE16FC896C4063A83106EF /* RouteSelectorStore.swift in Sources */,
 				E666872F94DF4A9D8942E8BC /* ProfileManager.swift in Sources */,
 				1031B39DB1DC4F919B49D922 /* LaunchAtLoginManager.swift in Sources */,
 				F0E413CBEE6F4C5986B41A6C /* StatusMenuController.swift in Sources */,

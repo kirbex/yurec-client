@@ -12,6 +12,12 @@
 - Display the host only, hide subscription input and do not show URLSession error details.
 - Validate ports and prevent removal of a connected profile.
 
+### Manual routes
+
+- Choose a route per selector in the menu without rewriting profile files.
+- Keep valid choices on refresh, report removed options and respect strict
+  country selection when the subscription changes.
+
 ### Automatic routes
 
 - Added optional profile-based failover, strict and preferred exit countries,

@@ -79,6 +79,27 @@ private enum RouteSessionTests {
         gate.complete()
         spin { status.tag == "DE-1" && listening() }
 
+        let changed = try SubscriptionParser.buildSingboxConfig(from:
+            Data(source.replacingOccurrences(of: "DE-1", with: "DE-2").utf8))
+        try changed.write(to: path, options: .atomic)
+        try session.reloadSubscription()
+        gate.waitForProbe()
+        gate.complete()
+        spin { status.tag == "DE-2" && listening() }
+        let removed = try SubscriptionParser.buildSingboxConfig(from:
+            Data(source.replacingOccurrences(of: "DE-1", with: "FR-1").utf8))
+        try removed.write(to: path, options: .atomic)
+        do {
+            try session.reloadSubscription()
+            preconditionFailure("strict country was lost during update")
+        } catch AutoRouteError.invalidProfile {}
+        spin { !listening() && status.tag == nil }
+        try data.write(to: path, options: .atomic)
+        try session.reloadSubscription()
+        gate.waitForProbe()
+        gate.complete()
+        spin { status.tag == "DE-1" && listening() }
+
         session.refresh()
         gate.waitForProbe()
         try Data("{}".utf8).write(to: path, options: .atomic)

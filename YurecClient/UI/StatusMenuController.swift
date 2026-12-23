@@ -1,6 +1,18 @@
 import AppKit
 import Combine
 
+private final class RouteSelectionMenuValue: NSObject {
+    let profileURL: URL
+    let selectorTag: String
+    let option: String
+
+    init(profileURL: URL, selectorTag: String, option: String) {
+        self.profileURL = profileURL
+        self.selectorTag = selectorTag
+        self.option = option
+    }
+}
+
 class StatusMenuController: NSObject {
     private let statusItem: NSStatusItem
     private var cancellables = Set<AnyCancellable>()
@@ -145,6 +157,7 @@ class StatusMenuController: NSObject {
 
     func buildMenu() {
         let menu = NSMenu()
+        menu.autoenablesItems = false
 
         // Profile label
         let profileName = profileManager.activeProfile?.name ?? "None"
@@ -176,7 +189,8 @@ class StatusMenuController: NSObject {
         profilesItem.submenu = profilesSubmenu
         menu.addItem(profilesItem)
 
-        if let path = profileManager.activeProfile?.path {
+        if let profile = profileManager.activeProfile {
+            let path = profile.path
             let ownsSession = proxyManager.automatic?.profile == path
             let status = ownsSession ? proxyManager.automaticStatus : nil
             menu.addItem(AutomaticRouteMenu.make(profile: path, running: proxyManager.isRunning,
@@ -193,6 +207,27 @@ class StatusMenuController: NSObject {
                     guard let session = self?.proxyManager.automatic, session.profile == path else { return }
                     session.refresh()
                 }))
+
+            let selectors = RouteSelectorStore.shared.selectors(for: path)
+            if !selectors.isEmpty {
+                let routesItem = NSMenuItem(title: "Route", action: nil, keyEquivalent: "")
+                let routesSubmenu = NSMenu(title: "Route")
+
+                if selectors.count == 1, let selector = selectors.first {
+                    addRouteOptions(selector, profile: profile, to: routesSubmenu)
+                } else {
+                    for selector in selectors {
+                        let selectorItem = NSMenuItem(title: selector.tag, action: nil, keyEquivalent: "")
+                        let selectorSubmenu = NSMenu(title: selector.tag)
+                        addRouteOptions(selector, profile: profile, to: selectorSubmenu)
+                        selectorItem.submenu = selectorSubmenu
+                        routesSubmenu.addItem(selectorItem)
+                    }
+                }
+
+                routesItem.submenu = routesSubmenu
+                menu.addItem(routesItem)
+            }
         }
 
         menu.addItem(.separator())
@@ -273,34 +308,109 @@ class StatusMenuController: NSObject {
         statusItem.menu = menu
     }
 
+    private func addRouteOptions(
+        _ selector: RouteSelectorDescriptor,
+        profile: Profile,
+        to menu: NSMenu
+    ) {
+        let selected = RoutePreferences.read(profile.path).policy == nil
+            ? RouteSelectorStore.shared.selectedOption(for: selector, profileURL: profile.path)
+            : proxyManager.automaticStatus?.tag
+        for option in selector.options {
+            let item = NSMenuItem(
+                title: selector.directOptions.contains(option) ? option + " · without VPN" : option,
+                action: #selector(selectRoute(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = RouteSelectionMenuValue(
+                profileURL: profile.path,
+                selectorTag: selector.tag,
+                option: option
+            )
+            item.state = option == selected ? .on : .off
+            menu.addItem(item)
+        }
+    }
+
     // MARK: - Actions
 
     @objc private func selectProfile(_ sender: NSMenuItem) {
         guard let profile = sender.representedObject as? Profile else { return }
-        let wasRunning = proxyManager.isRunning
+        guard profile.path != profileManager.activeProfile?.path else { return }
         let previousMode = proxyManager.currentMode
-        if wasRunning { proxyManager.stop() }
-        profileManager.setActiveProfile(profile)
-        if wasRunning, let mode = previousMode {
-            let port = profileManager.socks5Port(for: profile)
-            let mode2: ConnectionMode = (mode == .tun) ? .tun : .socks5(port: port)
-            beginConnect(to: mode2, profile: profile)
+        afterStopping {
+            guard let current = self.profileManager.profiles.first(where: { $0.id == profile.id }) else { return }
+            self.profileManager.setActiveProfile(current)
+            if let mode = previousMode {
+                let port = self.profileManager.socks5Port(for: current)
+                self.beginConnect(to: mode == .tun ? .tun : .socks5(port: port), profile: current)
+            }
+        }
+    }
+
+    private func afterStopping(_ action: @escaping () -> Void) {
+        guard proxyManager.isRunning else { action(); return }
+        let path = profileManager.activeProfile?.path
+        Task { @MainActor in
+            guard await proxyManager.stopForRestart() else {
+                if !proxyManager.isRunning { showStartFailureAlert() }
+                return
+            }
+            guard profileManager.activeProfile?.path == path else { return }
+            action()
+        }
+    }
+
+    @objc private func selectRoute(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? RouteSelectionMenuValue,
+              let profile = profileManager.activeProfile,
+              profile.path.standardizedFileURL == value.profileURL.standardizedFileURL else {
+            return
+        }
+
+        let selectors = RouteSelectorStore.shared.selectors(for: profile.path)
+        guard let selector = selectors.first(where: { $0.tag == value.selectorTag }),
+              selector.options.contains(value.option),
+              RoutePreferences.read(profile.path).policy != nil ||
+                RouteSelectorStore.shared.selectedOption(for: selector, profileURL: profile.path) != value.option else {
+            return
+        }
+
+        let previousMode = proxyManager.currentMode
+        if previousMode != nil {
+            let alert = NSAlert()
+            alert.messageText = "Switch to a manual route?"
+            alert.informativeText = "This turns off automatic routing and briefly disconnects the VPN."
+            alert.addButton(withTitle: "Switch")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        afterStopping {
+            guard self.profileManager.activeProfile?.path == profile.path,
+                  RouteSelectorStore.shared.selectors(for: profile.path).contains(selector) else { return }
+            var preferences = RoutePreferences.read(profile.path)
+            preferences.policy = nil
+            preferences.save(profile.path)
+            RouteSelectorStore.shared.setSelectedOption(
+                value.option, selectorTag: value.selectorTag, profileURL: profile.path
+            )
+            self.buildMenu()
+            if let mode = previousMode { self.beginConnect(to: mode, profile: profile) }
         }
     }
 
     @objc private func connectSocks5() {
         guard let profile = profileManager.activeProfile else { showNoProfileAlert(); return }
         if case .socks5 = proxyManager.currentMode { return }
-        if proxyManager.isRunning { proxyManager.stop() }
         let port = profileManager.socks5Port(for: profile)
-        beginConnect(to: .socks5(port: port), profile: profile)
+        afterStopping { self.beginConnect(to: .socks5(port: port), profile: profile) }
     }
 
     @objc private func connectTun() {
         guard let profile = profileManager.activeProfile else { showNoProfileAlert(); return }
         if proxyManager.currentMode == .tun { return }
-        if proxyManager.isRunning { proxyManager.stop() }
-        beginConnect(to: .tun, profile: profile)
+        afterStopping { self.beginConnect(to: .tun, profile: profile) }
     }
 
     @objc private func disconnect() {

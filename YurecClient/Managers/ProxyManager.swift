@@ -141,6 +141,13 @@ class ProxyManager: ObservableObject {
             session = nil
         }
 
+        let runtime: Data?
+        do {
+            runtime = try session?.runtime ?? RouteSelectorStore.shared.runtime(for: url)
+        } catch {
+            return failStart("Cannot prepare the selected route.")
+        }
+
         // Resolve the actual config path
         let configPath: String
         switch mode {
@@ -148,11 +155,11 @@ class ProxyManager: ObservableObject {
             // Strip legacy sing-box < 1.13 inbound fields (sniff, sniff_override_destination, …)
             // if present. socks-in inbound is kept so Telegram and other apps configured to use
             // the local SOCKS proxy continue to work in TUN mode.
-            if let sanitizedURL = try? ConfigTransformer.makeTunConfig(from: profilePath, runtime: session?.runtime) {
+            if let sanitizedURL = try? ConfigTransformer.makeTunConfig(from: profilePath, runtime: runtime) {
                 tempConfigURL = sanitizedURL
                 configPath = sanitizedURL.path
             } else {
-                guard session == nil else { return failStart("Cannot prepare the automatic TUN configuration.") }
+                guard runtime == nil else { return failStart("Cannot prepare the selected TUN configuration.") }
                 configPath = profilePath
             }
 
@@ -164,7 +171,7 @@ class ProxyManager: ObservableObject {
             let activeProfile = ProfileManager.shared.profiles.first { $0.path.path == profilePath }
             let routedNames = AppRoutingStore.shared.effectiveProcessNames(for: activeProfile)
             guard let tmpURL = try? ConfigTransformer.makeSocks5Config(
-                from: profilePath, port: port, routedProcessNames: routedNames, runtime: session?.runtime
+                from: profilePath, port: port, routedProcessNames: routedNames, runtime: runtime
             ) else {
                 return failStart("The selected profile could not be transformed for SOCKS5 mode.")
             }
@@ -298,6 +305,24 @@ class ProxyManager: ObservableObject {
         }
         cleanupMode()
         isRunning = false
+    }
+
+    /// Allow the old core and cancelled probes to release their ports. Do not
+    /// block the main thread, kill a foreign process, or replace a newer session.
+    @MainActor
+    func stopForRestart() async -> Bool {
+        guard isRunning else { return true }
+        let previous = runningProcess
+        stop()
+        let deadline = ProcessInfo.processInfo.systemUptime + 6
+        while previous?.isRunning == true || !pgrepSingBox().isEmpty {
+            guard !isRunning, !Task.isCancelled else { return false }
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                return failStart("The previous connection is still stopping. Please reconnect.")
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return !isRunning && !Task.isCancelled
     }
 
     private func cleanupMode() {
