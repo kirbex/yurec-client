@@ -163,7 +163,7 @@ class ProxyManager: ObservableObject {
         session.begin { [weak self, weak session] status in
             guard let self, let session, self.automatic === session else { return }
             self.automaticStatus = status
-            guard self.preparingMode != nil, status.tag != nil else { return }
+            guard self.preparingMode != nil, !session.switchingMode, status.tag != nil else { return }
             guard self.binaryPath == expectedBinary,
                   ProfileManager.shared.activeProfile?.path.path == profilePath,
                   RoutePreferences.read(url).policy == preferences.policy,
@@ -342,6 +342,10 @@ class ProxyManager: ObservableObject {
             return
         }
         guard isRunning else { return }
+        stopOuter(keepingRoute: false)
+    }
+
+    private func stopOuter(keepingRoute: Bool) {
         // Stop only the process launched and tracked by this application.
         // Never enumerate and terminate every sing-box process on the host.
         killProcess()
@@ -353,8 +357,50 @@ class ProxyManager: ObservableObject {
         case nil:
             break
         }
-        cleanupMode()
+        cleanupMode(keepingRoute: keepingRoute)
         isRunning = false
+    }
+
+    /// Keep a recently verified route across a direct change of mode. After
+    /// stopOuter the user can cancel while we wait for the old core to exit.
+    @MainActor
+    func switchMode(to mode: ConnectionMode, profilePath: String) async -> Bool {
+        guard isRunning, currentMode != mode, preparingMode == nil,
+              currentProfilePath == profilePath,
+              ProfileManager.shared.activeProfile?.path.path == profilePath else { return false }
+        let url = URL(fileURLWithPath: profilePath)
+        let binary = URL(fileURLWithPath: binaryPath)
+        guard let session = automatic, session.profile == url,
+              let supervisor = session.pauseForModeSwitch(binary: binary, preferences: .read(url)) else {
+            guard await stopForRestart(),
+                  ProfileManager.shared.activeProfile?.path.path == profilePath else { return false }
+            return start(profilePath: profilePath, mode: mode)
+        }
+
+        let previous = runningProcess
+        preparingMode = mode
+        stopOuter(keepingRoute: true)
+        defer { session.resumeAfterModeSwitch() }
+        let deadline = ContinuousClock.now + .seconds(6)
+        while automatic === session, preparingMode == mode {
+            if Task.isCancelled { stop(); return false }
+            guard ProfileManager.shared.activeProfile?.path.path == profilePath,
+                  session.reusableSupervisor(binary: URL(fileURLWithPath: binaryPath),
+                                             preferences: .read(url)) == supervisor else {
+                return failStart(String(localized: "Connection settings changed. Please reconnect."))
+            }
+            if previous?.isRunning != true, ProcessOwnershipPolicy.permitsActivation(
+                workerPIDs: pgrepSingBox(parent: supervisor), discoveredPIDs: pgrepSingBox()
+            ) {
+                preparingMode = nil
+                return launch(profilePath: profilePath, mode: mode, session: session)
+            }
+            guard ContinuousClock.now < deadline else {
+                return failStart(String(localized: "The previous connection is still stopping. Please reconnect."))
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return false
     }
 
     /// Allow the old core and cancelled probes to release their ports. Do not
@@ -375,8 +421,11 @@ class ProxyManager: ObservableObject {
         return !isRunning && preparingMode == nil && !Task.isCancelled
     }
 
-    private func cleanupMode() {
-        stopAutomatic()
+    private func cleanupMode(keepingRoute: Bool = false) {
+        if !keepingRoute {
+            stopAutomatic()
+            currentProfilePath = nil
+        }
         logForwarder?.stop()
         logForwarder = nil
         if let url = tempConfigURL {
@@ -384,7 +433,6 @@ class ProxyManager: ObservableObject {
             tempConfigURL = nil
         }
         currentMode = nil
-        currentProfilePath = nil
         runningProcess = nil
         runningPID = nil
         socks5UsesTun = false

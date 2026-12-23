@@ -22,6 +22,9 @@ final class AutomaticConnection {
     private let probe: Probe
     private let binary: URL
     private var source: Data
+    private var labels: [String: RoutePreferences.Label]
+    private var verifiedSince: ContinuousClock.Instant?
+    private(set) var switchingMode = false
     private var routes: [AutoRoute]
     private var choice: RouteSelection
     private var worker: RouteCore?
@@ -47,6 +50,7 @@ final class AutomaticConnection {
         guard FileManager.default.isExecutableFile(atPath: binary.path) else { throw AutoRouteError.unavailable }
         guard let catalog = RouteCatalog(data, preferences: preferences) else { throw AutoRouteError.invalidProfile }
         source = data
+        labels = preferences.labels
         routes = catalog.routes
         choice = RouteSelection(policy)
         guard !choice.eligible(routes).isEmpty else { throw AutoRouteError.invalidProfile }
@@ -63,6 +67,29 @@ final class AutomaticConnection {
         return worker.supervisorPID
     }
 
+    // A direct TUN ↔ SOCKS5 change replaces only the outer process. Keep the
+    // worker and its selection history, but never borrow an old measurement
+    // after sleep, a pending check or a change to the profile or network.
+    func reusableSupervisor(binary: URL, preferences: RoutePreferences,
+                            now: ContinuousClock.Instant = .now) -> Int32? {
+        guard pending == nil, binary == self.binary, preferences.policy == choice.policy,
+              preferences.labels == labels, let verifiedSince, now >= verifiedSince,
+              now - verifiedSince <= .seconds(70) else { return nil }
+        return readySupervisor
+    }
+
+    func pauseForModeSwitch(binary: URL, preferences: RoutePreferences) -> Int32? {
+        guard !switchingMode, let pid = reusableSupervisor(binary: binary, preferences: preferences)
+        else { return nil }
+        switchingMode = true
+        return pid
+    }
+
+    func resumeAfterModeSwitch() {
+        switchingMode = false
+        tick()
+    }
+
     func begin(_ handler: @escaping (AutoStatus) -> Void) {
         onStatus = handler
         handler(state)
@@ -73,7 +100,7 @@ final class AutomaticConnection {
     }
 
     func refresh() {
-        guard pending == nil else { return }
+        guard !switchingMode, pending == nil else { return }
         next = .distantPast
         lastDeep = .distantPast
         tick(force: true)
@@ -97,11 +124,13 @@ final class AutomaticConnection {
                 .isEqual(to: next.filter { $0.key != "outbounds" }) else { throw AutoRouteError.invalidProfile }
         source = data
         routes = updated.routes
+        labels = preferences.labels
         state = AutoStatus(title: String(localized: "Selecting a route…"))
         tick()
     }
 
     func change(to policy: RoutePolicy) {
+        guard !switchingMode else { return }
         reset()
         choice = RouteSelection(policy)
         state = AutoStatus(title: String(localized: "Selecting a route…"), measuredCountries: state.measuredCountries)
@@ -112,10 +141,12 @@ final class AutomaticConnection {
         timer?.invalidate()
         timer = nil
         onStatus = nil
+        switchingMode = false
         reset()
     }
 
     private func reset() {
+        verifiedSince = nil
         pending?.cancel()
         pending = nil
         worker?.stop()
@@ -150,7 +181,7 @@ final class AutomaticConnection {
     }
 
     private func tick(force: Bool = false) {
-        guard timer != nil else { return }
+        guard timer != nil, !switchingMode else { return }
         guard (try? Data(contentsOf: profile)) == source else {
             reset()
             state = AutoStatus(title: String(localized: "Profile changed · reconnect"))
@@ -172,6 +203,7 @@ final class AutomaticConnection {
         turn += 1
         next = Date().addingTimeInterval(Double.random(in: 57...63))
         state.checking = true
+        let started = ContinuousClock.now
         let token = BlockOperation()
         pending = token
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -208,6 +240,7 @@ final class AutomaticConnection {
                     return
                 }
                 if deep { self.lastDeep = Date() }
+                self.verifiedSince = started
                 self.apply(samples, interface: interface)
             }
         }

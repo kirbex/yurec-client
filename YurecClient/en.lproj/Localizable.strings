@@ -30,7 +30,8 @@
 "Changes take effect after reconnecting SOCKS5." = "Changes take effect after reconnecting SOCKS5.";
 "Channel unavailable · retrying" = "Channel unavailable · retrying";
 "Check now" = "Check now";
-"Checking routes · VPN not connected" = "Checking routes · VPN not connected";
+"Switching to %@…" = "Switching to %@…";
+"Checking routes for %@ · not connected" = "Checking routes for %@ · not connected";
 "Checking…" = "Checking…";
 "Checks about once a minute · IP may change" = "Checks about once a minute · IP may change";
 "Choose .app bundles or plain executables (e.g. /usr/local/bin/claude)" = "Choose .app bundles or plain executables (e.g. /usr/local/bin/claude)";

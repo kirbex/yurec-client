@@ -21,6 +21,10 @@
 
 ### Automatic routes
 
+- Keep the same recently verified route across direct TUN and SOCKS5 switches.
+  Recheck on a fresh connection or when the previous result is no longer usable.
+  Refresh the open status menu when connection preparation finishes.
+
 - Verify the route and start the local worker before activating TUN or SOCKS5.
   Show a cancellable waiting state and keep the local connection on loopback.
 - Ignore this app’s own version query when checking for another sing-box session.

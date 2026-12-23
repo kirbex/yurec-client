@@ -79,8 +79,26 @@ private enum RouteSessionTests {
         spin { status.tag == "DE-1" && listening() }
 
         precondition(firstActivation == 1)
+        let preferences = RoutePreferences(policy: .only("DE"))
+        let owner = session.readySupervisor!
+        precondition(session.reusableSupervisor(binary: binary, preferences: preferences,
+                                               now: .now + .seconds(71)) == nil)
+        precondition(session.pauseForModeSwitch(binary: binary, preferences: .init(policy: .only("JP"))) == nil)
+        var edited = preferences
+        edited.labels["other"] = .init(country: "JP")
+        precondition(session.pauseForModeSwitch(binary: binary, preferences: edited) == nil)
+        precondition(session.pauseForModeSwitch(binary: path, preferences: preferences) == nil)
+        for _ in 0..<4 {
+            precondition(session.pauseForModeSwitch(binary: binary, preferences: preferences) == owner)
+            precondition(session.pauseForModeSwitch(binary: binary, preferences: preferences) == nil)
+            session.refresh()
+            precondition(!status.checking && listening() && session.switchingMode)
+            session.resumeAfterModeSwitch()
+            precondition(session.readySupervisor == owner && !session.switchingMode && !status.checking)
+        }
         session.refresh()
         gate.waitForProbe()
+        precondition(session.pauseForModeSwitch(binary: binary, preferences: preferences) == nil)
         identity = nil
         precondition(session.readySupervisor == nil, "network changed during startup")
         gate.complete()
@@ -93,7 +111,16 @@ private enum RouteSessionTests {
 
         let changed = try SubscriptionParser.buildSingboxConfig(from:
             Data(source.replacingOccurrences(of: "DE-1", with: "DE-2").utf8))
+        precondition(session.pauseForModeSwitch(binary: binary, preferences: preferences) != nil)
+        identity = "third"
+        precondition(session.reusableSupervisor(binary: binary, preferences: preferences) == nil)
+        session.resumeAfterModeSwitch()
+        gate.waitForProbe()
+        gate.complete()
+        spin { status.tag == "DE-1" && listening() }
+
         try changed.write(to: path, options: .atomic)
+        precondition(session.pauseForModeSwitch(binary: binary, preferences: preferences) == nil)
         try session.reloadSubscription()
         gate.waitForProbe()
         gate.complete()
@@ -112,6 +139,14 @@ private enum RouteSessionTests {
         gate.complete()
         spin { status.tag == "DE-1" && listening() }
 
+        precondition(session.pauseForModeSwitch(binary: binary, preferences: preferences) != nil)
+        session.stop()
+        session.resumeAfterModeSwitch()
+        precondition(!listening() && session.readySupervisor == nil && !session.switchingMode)
+        session.begin { status = $0 }
+        gate.waitForProbe()
+        gate.complete()
+        spin { status.tag == "DE-1" && listening() }
         session.refresh()
         gate.waitForProbe()
         try Data("{}".utf8).write(to: path, options: .atomic)
@@ -135,6 +170,6 @@ private enum RouteSessionTests {
         other.stop()
         cancelled.complete()
         precondition(other.readySupervisor == nil && !LocalPort.ready(other.link.port))
-        print("Session passed: policy change, network loss and return, changed profile and late result after stop")
+        print("Session passed: mode switches, stale route, cancellation, policy change, network loss and return, changed profile and late result after stop")
     }
 }

@@ -25,6 +25,7 @@ class StatusMenuController: NSObject {
     // after the user taps a menu item, before ProxyManager finishes start().
     private var pendingMode: ConnectionMode?
     private var pulseTimer: Timer?
+    private var showingPreparation = false
 
     init(statusItem: NSStatusItem, profileManager: ProfileManager = .shared) {
         self.profileManager = profileManager
@@ -249,10 +250,14 @@ class StatusMenuController: NSObject {
 
         // Connection status label
         let statusTitle: String
-        if preparing {
-            let checking = proxyManager.automaticStatus?.checking == true
-            statusTitle = checking ? String(localized: "Checking routes · VPN not connected")
-                                   : String(localized: "Waiting for a verified route · VPN not connected")
+        if let mode = proxyManager.preparingMode {
+            if proxyManager.automatic?.switchingMode == true {
+                statusTitle = String(format: String(localized: "Switching to %@…"), mode.displayName)
+            } else if proxyManager.automaticStatus?.checking == true {
+                statusTitle = String(format: String(localized: "Checking routes for %@ · not connected"), mode.displayName)
+            } else {
+                statusTitle = String(localized: "Waiting for a verified route · VPN not connected")
+            }
         } else if let status = proxyManager.automaticStatus {
             let checking = status.checking && status.tag != nil ? String(localized: " · checking…") : ""
             statusTitle = status.title + checking
@@ -326,7 +331,19 @@ class StatusMenuController: NSObject {
         quitItem.target = self
         menu.addItem(quitItem)
 
-        statusItem.menu = menu
+        // AppKit continues tracking the original menu while it is open.
+        // Update that instance during startup, including the final transition
+        // from "Cancel connection" to "Disconnect" or a failed start.
+        if showingPreparation, let visible = statusItem.menu {
+            visible.removeAllItems()
+            for item in menu.items {
+                menu.removeItem(item)
+                visible.addItem(item)
+            }
+        } else {
+            statusItem.menu = menu
+        }
+        showingPreparation = preparing
     }
 
     private func addRouteOptions(
@@ -426,13 +443,22 @@ class StatusMenuController: NSObject {
         guard let profile = profileManager.activeProfile else { showNoProfileAlert(); return }
         if case .socks5 = proxyManager.currentMode { return }
         let port = profileManager.socks5Port(for: profile)
-        afterStopping { self.beginConnect(to: .socks5(port: port), profile: profile) }
+        connect(to: .socks5(port: port), profile: profile)
     }
 
     @objc private func connectTun() {
         guard let profile = profileManager.activeProfile else { showNoProfileAlert(); return }
         if proxyManager.currentMode == .tun { return }
-        afterStopping { self.beginConnect(to: .tun, profile: profile) }
+        connect(to: .tun, profile: profile)
+    }
+
+    private func connect(to mode: ConnectionMode, profile: Profile) {
+        guard proxyManager.preparingMode == nil else { return }
+        guard proxyManager.isRunning else { beginConnect(to: mode, profile: profile); return }
+        Task { @MainActor in
+            if !(await proxyManager.switchMode(to: mode, profilePath: profile.path.path)),
+               !proxyManager.isRunning { showStartFailureAlert() }
+        }
     }
 
     @objc private func disconnect() {

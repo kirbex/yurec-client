@@ -30,7 +30,8 @@
 "Changes take effect after reconnecting SOCKS5." = "Изменения вступят в силу после переподключения SOCKS5.";
 "Channel unavailable · retrying" = "Канал недоступен · пробуем снова";
 "Check now" = "Проверить сейчас";
-"Checking routes · VPN not connected" = "Проверяем маршруты · VPN ещё не подключён";
+"Switching to %@…" = "Переключаемся на %@…";
+"Checking routes for %@ · not connected" = "Проверяем маршруты для %@ · пока не подключено";
 "Checking…" = "Идёт проверка…";
 "Checks about once a minute · IP may change" = "Проверка раз в минуту · IP может измениться";
 "Choose .app bundles or plain executables (e.g. /usr/local/bin/claude)" = "Выберите приложения .app или исполняемые файлы";
