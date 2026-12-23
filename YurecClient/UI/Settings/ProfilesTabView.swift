@@ -42,14 +42,8 @@ struct ProfilesTabView: View {
                     profileList
                         .frame(width: min(320, max(194, space.size.width * 0.33)))
                     if let profile = selectedProfile {
-                        if space.size.height < 330 {
-                            ScrollView {
-                                profileSettings(for: profile).frame(minHeight: 370)
-                            }
-                        } else {
-                            profileSettings(for: profile)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        }
+                        profileSettings(for: profile)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     } else {
                         Text("Choose a profile or add a subscription.")
                             .foregroundStyle(.secondary)
@@ -138,7 +132,7 @@ struct ProfilesTabView: View {
             Spacer()
             Button("Remove") { removeSelected() }
                 .disabled(selectedProfile == nil || selectedProfileID == refreshingProfileID || selectedIsConnected)
-                .help(selectedIsConnected ? "Disconnect this profile before removing it." : "Remove the selected profile")
+                .help(selectedIsConnected ? String(localized: "Disconnect this profile before removing it.") : String(localized: "Remove the selected profile"))
                 .accessibilityIdentifier("profiles.remove")
             Button("Open in Editor") { openSelected() }
                 .disabled(selectedProfileID == nil)
@@ -151,7 +145,7 @@ struct ProfilesTabView: View {
 
     @ViewBuilder
     private func profileSettings(for profile: Profile) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             // Port
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -162,6 +156,7 @@ struct ProfilesTabView: View {
                         .help(profile.name)
                     Spacer()
                     Button("Rename...") { profileToRename = profile }
+                        .fixedSize()
                         .accessibilityIdentifier("profiles.rename")
                         .controlSize(.small)
                         .disabled(refreshingProfileID != nil)
@@ -194,7 +189,7 @@ struct ProfilesTabView: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
             HStack(spacing: 8) {
-                Text(verbatim: url.host ?? "Subscription")
+                Text(verbatim: url.host ?? String(localized: "Subscription"))
                     .font(.caption)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -224,7 +219,7 @@ struct ProfilesTabView: View {
                         .font(.caption)
                         .foregroundColor(.secondary)
                     if !profileOverride {
-                        Text("Using global defaults")
+                        Text(String(format: String(localized: "Shared list · %d"), routingStore.globalEntries.count))
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
@@ -434,7 +429,7 @@ struct ProfilesTabView: View {
         guard let profile = selectedProfile else { return }
         guard let port = Int(socks5PortText), (1024...65_535).contains(port) else {
             socks5PortText = "\(profileManager.socks5Port(for: profile))"
-            errorMessage = "Choose a SOCKS5 port between 1024 and 65535."
+            errorMessage = String(localized: "Choose a SOCKS5 port between 1024 and 65535.")
             showError = true
             return
         }

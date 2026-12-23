@@ -32,7 +32,7 @@ final class AutomaticConnection {
     private var lastDeep = Date.distantPast
     private var turn = 0
     private var onStatus: ((AutoStatus) -> Void)?
-    private var state = AutoStatus(title: "Selecting a route…") {
+    private var state = AutoStatus(title: String(localized: "Selecting a route…")) {
         didSet { if oldValue != state { onStatus?(state) } }
     }
 
@@ -76,7 +76,7 @@ final class AutomaticConnection {
         let data = try Data(contentsOf: profile)
         guard data != source else { return }
         reset()
-        state = AutoStatus(title: "Profile changed · reconnect")
+        state = AutoStatus(title: String(localized: "Profile changed · reconnect"))
         let preferences = RoutePreferences.read(profile)
         guard let old = RouteCatalog(source, preferences: preferences),
               let updated = RouteCatalog(data, preferences: preferences),
@@ -88,14 +88,14 @@ final class AutomaticConnection {
                 .isEqual(to: next.filter { $0.key != "outbounds" }) else { throw AutoRouteError.invalidProfile }
         source = data
         routes = updated.routes
-        state = AutoStatus(title: "Selecting a route…")
+        state = AutoStatus(title: String(localized: "Selecting a route…"))
         tick()
     }
 
     func change(to policy: RoutePolicy) {
         reset()
         choice = RouteSelection(policy)
-        state = AutoStatus(title: "Selecting a route…", measuredCountries: state.measuredCountries)
+        state = AutoStatus(title: String(localized: "Selecting a route…"), measuredCountries: state.measuredCountries)
         tick()
     }
 
@@ -144,18 +144,18 @@ final class AutomaticConnection {
         guard timer != nil else { return }
         guard (try? Data(contentsOf: profile)) == source else {
             reset()
-            state = AutoStatus(title: "Profile changed · reconnect")
+            state = AutoStatus(title: String(localized: "Profile changed · reconnect"))
             return
         }
         guard let (interface, identity) = currentNetwork() else {
             reset()
-            state = AutoStatus(title: "No physical network · waiting")
+            state = AutoStatus(title: String(localized: "No physical network · waiting"))
             return
         }
         if network != identity || worker?.ready == false {
             reset()
             network = identity
-            state = AutoStatus(title: "Selecting a route…", measuredCountries: state.measuredCountries)
+            state = AutoStatus(title: String(localized: "Selecting a route…"), measuredCountries: state.measuredCountries)
         }
         guard pending == nil, Date() >= next else { return }
         let deep = Date().timeIntervalSince(lastDeep) >= 240
@@ -185,7 +185,7 @@ final class AutomaticConnection {
                     guard let self, self.pending === token, !token.isCancelled else { return }
                     self.worker?.stop()
                     self.worker = nil
-                    self.state = AutoStatus(title: "Confirming exit country…", checking: true,
+                    self.state = AutoStatus(title: String(localized: "Confirming exit country…"), checking: true,
                                             measuredCountries: self.state.measuredCountries)
                 }
             })
@@ -215,14 +215,14 @@ final class AutomaticConnection {
                 routes[index].observedCountry = country
             }
             let label = result.country.map { " · " + $0 } ?? ""
-            let quality = result.degraded ? " · partial" : ""
-            details.append("\(tag)\(label) · \(result.ms) ms\(quality)")
+            let quality = result.degraded ? String(localized: " · partial") : ""
+            details.append("\(tag)\(label) · \(result.ms) \(String(localized: "ms"))\(quality)")
         }
         let previous = choice.current
         guard let chosen = choice.choose(routes, samples, now: ProcessInfo.processInfo.systemUptime) else {
             worker?.stop()
             worker = nil
-            state = AutoStatus(title: "No verified route · retrying", details: details, measuredCountries: measured)
+            state = AutoStatus(title: String(localized: "No verified route · retrying"), details: details, measuredCountries: measured)
             return
         }
         if previous != chosen.tag || worker?.ready != true {
@@ -233,11 +233,11 @@ final class AutomaticConnection {
                                        port: link.port)
             } catch {
                 choice = RouteSelection(choice.policy)
-                state = AutoStatus(title: "Channel unavailable · retrying", details: details, measuredCountries: measured)
+                state = AutoStatus(title: String(localized: "Channel unavailable · retrying"), details: details, measuredCountries: measured)
                 return
             }
         }
-        let delay = samples[chosen.tag].map { " · \($0.ms) ms" } ?? ""
+        let delay = samples[chosen.tag].map { " · \($0.ms) \(String(localized: "ms"))" } ?? ""
         state = AutoStatus(title: chosen.tag + delay, tag: chosen.tag, details: details, measuredCountries: measured)
     }
 }

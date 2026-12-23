@@ -23,8 +23,8 @@ enum ConfigTransformer {
         case invalidJSON
         var errorDescription: String? {
             switch self {
-            case .unreadable:   return "Cannot read profile config file."
-            case .invalidJSON:  return "Profile config is not valid JSON."
+            case .unreadable:   return String(localized: "Cannot read profile config file.")
+            case .invalidJSON:  return String(localized: "Profile config is not valid JSON.")
             }
         }
     }

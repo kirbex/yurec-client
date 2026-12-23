@@ -160,14 +160,14 @@ class StatusMenuController: NSObject {
         menu.autoenablesItems = false
 
         // Profile label
-        let profileName = profileManager.activeProfile?.name ?? "None"
-        let profileLabel = NSMenuItem(title: "Profile: \(profileName)", action: nil, keyEquivalent: "")
+        let profileName = profileManager.activeProfile?.name ?? String(localized: "None")
+        let profileLabel = NSMenuItem(title: String(format: String(localized: "Profile: %@"), profileName), action: nil, keyEquivalent: "")
         profileLabel.isEnabled = false
         menu.addItem(profileLabel)
 
         // Profiles submenu
-        let profilesItem = NSMenuItem(title: "Profiles", action: nil, keyEquivalent: "")
-        let profilesSubmenu = NSMenu(title: "Profiles")
+        let profilesItem = NSMenuItem(title: String(localized: "Profiles"), action: nil, keyEquivalent: "")
+        let profilesSubmenu = NSMenu(title: String(localized: "Profiles"))
         for profile in profileManager.profiles {
             let item = NSMenuItem(
                 title: profile.name,
@@ -182,7 +182,7 @@ class StatusMenuController: NSObject {
             profilesSubmenu.addItem(item)
         }
         if profileManager.profiles.isEmpty {
-            let empty = NSMenuItem(title: "No profiles", action: nil, keyEquivalent: "")
+            let empty = NSMenuItem(title: String(localized: "No profiles"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
             profilesSubmenu.addItem(empty)
         }
@@ -210,8 +210,8 @@ class StatusMenuController: NSObject {
 
             let selectors = RouteSelectorStore.shared.selectors(for: path)
             if !selectors.isEmpty {
-                let routesItem = NSMenuItem(title: "Route", action: nil, keyEquivalent: "")
-                let routesSubmenu = NSMenu(title: "Route")
+                let routesItem = NSMenuItem(title: String(localized: "Route"), action: nil, keyEquivalent: "")
+                let routesSubmenu = NSMenu(title: String(localized: "Route"))
 
                 if selectors.count == 1, let selector = selectors.first {
                     addRouteOptions(selector, profile: profile, to: routesSubmenu)
@@ -237,9 +237,9 @@ class StatusMenuController: NSObject {
         if let status = proxyManager.automaticStatus {
             statusTitle = status.title
         } else if proxyManager.isRunning, let mode = proxyManager.currentMode {
-            statusTitle = "Connected · \(mode.displayName)"
+            statusTitle = String(format: String(localized: "Connected · %@"), mode.displayName)
         } else {
-            statusTitle = "Disconnected"
+            statusTitle = String(localized: "Disconnected")
         }
         let statusLabel = NSMenuItem(title: statusTitle, action: nil, keyEquivalent: "")
         statusLabel.isEnabled = false
@@ -252,7 +252,7 @@ class StatusMenuController: NSObject {
 
         // SOCKS5 connect (always visible; checkmark when active)
         let socks5Item = NSMenuItem(
-            title: "SOCKS5  (port \(port))",
+            title: String(format: String(localized: "SOCKS5  (port %d)"), port),
             action: #selector(connectSocks5),
             keyEquivalent: ""
         )
@@ -263,7 +263,7 @@ class StatusMenuController: NSObject {
 
         // TUN connect (always visible; checkmark when active)
         let tunItem = NSMenuItem(
-            title: "TUN  (full VPN)",
+            title: String(localized: "TUN  (full VPN)"),
             action: #selector(connectTun),
             keyEquivalent: ""
         )
@@ -274,7 +274,7 @@ class StatusMenuController: NSObject {
 
         // Disconnect (only when running)
         if proxyManager.isRunning {
-            let disconnectItem = NSMenuItem(title: "Disconnect", action: #selector(disconnect), keyEquivalent: "")
+            let disconnectItem = NSMenuItem(title: String(localized: "Disconnect"), action: #selector(disconnect), keyEquivalent: "")
             disconnectItem.target = self
             menu.addItem(disconnectItem)
         }
@@ -282,26 +282,26 @@ class StatusMenuController: NSObject {
         menu.addItem(.separator())
 
         // Logs
-        let logsItem = NSMenuItem(title: "Open Logs", action: #selector(openLogs), keyEquivalent: "")
+        let logsItem = NSMenuItem(title: String(localized: "Open Logs"), action: #selector(openLogs), keyEquivalent: "")
         logsItem.target = self
         menu.addItem(logsItem)
 
         // Settings
-        let settingsItem = NSMenuItem(title: "Settings...", action: #selector(openSettings), keyEquivalent: ",")
+        let settingsItem = NSMenuItem(title: String(localized: "Settings..."), action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
         // Version info
         let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         let sbVersion = proxyManager.singBoxVersion
-        let sbPart = sbVersion.isEmpty ? "sing-box: not found" : "sing-box \(sbVersion)"
+        let sbPart = sbVersion.isEmpty ? String(localized: "sing-box: not found") : "sing-box \(sbVersion)"
         let versionTitle = "YurecClient \(appVersion)  ·  \(sbPart)"
         let versionItem = NSMenuItem(title: versionTitle, action: nil, keyEquivalent: "")
         versionItem.isEnabled = false
         menu.addItem(versionItem)
 
         // Quit
-        let quitItem = NSMenuItem(title: "Quit", action: #selector(quitApp), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: String(localized: "Quit"), action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -318,7 +318,7 @@ class StatusMenuController: NSObject {
             : proxyManager.automaticStatus?.tag
         for option in selector.options {
             let item = NSMenuItem(
-                title: selector.directOptions.contains(option) ? option + " · without VPN" : option,
+                title: selector.directOptions.contains(option) ? option + String(localized: " · without VPN") : option,
                 action: #selector(selectRoute(_:)),
                 keyEquivalent: ""
             )
@@ -380,10 +380,10 @@ class StatusMenuController: NSObject {
         let previousMode = proxyManager.currentMode
         if previousMode != nil {
             let alert = NSAlert()
-            alert.messageText = "Switch to a manual route?"
-            alert.informativeText = "This turns off automatic routing and briefly disconnects the VPN."
-            alert.addButton(withTitle: "Switch")
-            alert.addButton(withTitle: "Cancel")
+            alert.messageText = String(localized: "Switch to a manual route?")
+            alert.informativeText = String(localized: "This turns off automatic routing and briefly disconnects the VPN.")
+            alert.addButton(withTitle: String(localized: "Switch"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         afterStopping {
@@ -453,8 +453,8 @@ class StatusMenuController: NSObject {
 
     private func showNoProfileAlert() {
         let alert = NSAlert()
-        alert.messageText = "No Profile Selected"
-        alert.informativeText = "Please create or select a profile in Settings before enabling."
+        alert.messageText = String(localized: "No Profile Selected")
+        alert.informativeText = String(localized: "Please create or select a profile in Settings before enabling.")
         alert.alertStyle = .warning
         alert.addButton(withTitle: "OK")
         alert.runModal()
@@ -463,7 +463,7 @@ class StatusMenuController: NSObject {
     private func showStartFailureAlert() {
         guard let message = proxyManager.lastStartFailure else { return }
         let alert = NSAlert()
-        alert.messageText = "Connection Not Started"
+        alert.messageText = String(localized: "Connection Not Started")
         alert.informativeText = message
         alert.alertStyle = .warning
         alert.addButton(withTitle: "OK")

@@ -108,7 +108,7 @@ class ProxyManager: ObservableObject {
     func start(profilePath: String, mode: ConnectionMode = .tun) -> Bool {
         lastStartFailure = nil
         guard !isRunning else {
-            return failStart("YurecClient already owns a running sing-box session.")
+            return failStart(String(localized: "YurecClient already owns a running sing-box session."))
         }
         switch ProcessOwnershipPolicy.startDecision(
             ownedPID: runningPID,
@@ -117,11 +117,10 @@ class ProxyManager: ObservableObject {
         case .allowed:
             break
         case .alreadyOwnsProcess:
-            return failStart("YurecClient already owns a running sing-box session.")
+            return failStart(String(localized: "YurecClient already owns a running sing-box session."))
         case .externalProcessesRunning:
             return failStart(
-                "Another sing-box session is already running. Disconnect it before connecting "
-                    + "YurecClient. No external process was stopped."
+                String(localized: "Another sing-box session is already running. Disconnect it before connecting YurecClient. No external process was stopped.")
             )
         }
 
@@ -145,7 +144,7 @@ class ProxyManager: ObservableObject {
         do {
             runtime = try session?.runtime ?? RouteSelectorStore.shared.runtime(for: url)
         } catch {
-            return failStart("Cannot prepare the selected route.")
+            return failStart(String(localized: "Cannot prepare the selected route."))
         }
 
         // Resolve the actual config path
@@ -159,21 +158,21 @@ class ProxyManager: ObservableObject {
                 tempConfigURL = sanitizedURL
                 configPath = sanitizedURL.path
             } else {
-                guard runtime == nil else { return failStart("Cannot prepare the selected TUN configuration.") }
+                guard runtime == nil else { return failStart(String(localized: "Cannot prepare the selected TUN configuration.")) }
                 configPath = profilePath
             }
 
         case .socks5(let port):
             // A local listener may belong to another client or unrelated process.
             if !ensurePortFreeForSocks5(port) {
-                return failStart("SOCKS5 port \(port) is already in use. Choose another port in Settings.")
+                return failStart(String(format: String(localized: "SOCKS5 port %d is already in use. Choose another port in Settings."), port))
             }
             let activeProfile = ProfileManager.shared.profiles.first { $0.path.path == profilePath }
             let routedNames = AppRoutingStore.shared.effectiveProcessNames(for: activeProfile)
             guard let tmpURL = try? ConfigTransformer.makeSocks5Config(
                 from: profilePath, port: port, routedProcessNames: routedNames, runtime: runtime
             ) else {
-                return failStart("The selected profile could not be transformed for SOCKS5 mode.")
+                return failStart(String(localized: "The selected profile could not be transformed for SOCKS5 mode."))
             }
             tempConfigURL = tmpURL
             configPath = tmpURL.path
@@ -187,7 +186,7 @@ class ProxyManager: ObservableObject {
                 || !SudoersManager.isInstalled(for: "/usr/sbin/networksetup")
             if needsInstall {
                 guard SudoersManager.install(binaryPath: binaryPath) else {
-                    return failStart("Administrator access could not be configured.")
+                    return failStart(String(localized: "Administrator access could not be configured."))
                 }
             }
         }
@@ -204,7 +203,7 @@ class ProxyManager: ObservableObject {
         // forwarder takes over writes. The forwarder will initialise its byte counter
         // from the current file size, so the separator counts toward the limit.
         guard let headerHandle = FileHandle(forWritingAtPath: logURL.path) else {
-            return failStart("The application log file could not be opened.")
+            return failStart(String(localized: "The application log file could not be opened."))
         }
         headerHandle.seekToEndOfFile()
         headerHandle.write(Data("\n\n--- YurecClient: starting \(mode) @ \(Date()) ---\n\n".utf8))
@@ -231,7 +230,7 @@ class ProxyManager: ObservableObject {
         task.standardError = stderrPipe
 
         guard (try? task.run()) != nil else {
-            return failStart("sing-box could not be launched.")
+            return failStart(String(localized: "sing-box could not be launched."))
         }
 
         // Attach the forwarder after a successful launch.
@@ -318,7 +317,7 @@ class ProxyManager: ObservableObject {
         while previous?.isRunning == true || !pgrepSingBox().isEmpty {
             guard !isRunning, !Task.isCancelled else { return false }
             guard ProcessInfo.processInfo.systemUptime < deadline else {
-                return failStart("The previous connection is still stopping. Please reconnect.")
+                return failStart(String(localized: "The previous connection is still stopping. Please reconnect."))
             }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }

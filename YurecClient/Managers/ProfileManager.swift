@@ -234,7 +234,7 @@ class ProfileManager: ObservableObject {
         try requireNewSubscription(subscriptionURL)
         loadProfiles()
         let preferredName = manualName.isEmpty
-            ? (downloaded.title ?? subscriptionURL.host ?? "Subscription") : manualName
+            ? (downloaded.title ?? subscriptionURL.host ?? String(localized: "Subscription")) : manualName
         let displayName = availableSubscriptionName(preferredName)
         // Credentials and display labels never become filenames. Existing paths
         // remain the identity of all previously imported profiles and settings.
@@ -509,19 +509,19 @@ enum ProfileError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .duplicateSubscription: return "This subscription is already imported. Select its profile and use Update."
-        case .invalidSubscriptionURL: return "Enter an HTTP or HTTPS subscription URL."
-        case .invalidDisplayName: return "Use a name of 1–80 characters without URLs, line breaks or control characters."
-        case .duplicateDisplayName: return "Another profile already uses this display name."
-        case .profileChanged: return "The profile changed during download. Review it before updating again."
-        case .invalidSubscription: return "The subscription has no usable outbound configuration."
-        case .profileNotFound: return "This profile is no longer available. Reload the profile list."
-        case .alreadyExists: return "A profile with that name already exists."
-        case .downloadFailed: return "Failed to download profile from the subscription URL."
-        case .noSubscriptionURL: return "This profile has no subscription URL."
-        case .invalidFileName: return "Use 1–80 characters without slashes, leading dots or line breaks."
-        case .noProfiles: return "No JSON profiles found in this folder."
-        case .invalidProfile: return "The selected profile is not a valid sing-box JSON object."
+        case .duplicateSubscription: return String(localized: "This subscription is already imported. Select its profile and use Update.")
+        case .invalidSubscriptionURL: return String(localized: "Enter an HTTP or HTTPS subscription URL.")
+        case .invalidDisplayName: return String(localized: "Use a name of 1–80 characters without URLs, line breaks or control characters.")
+        case .duplicateDisplayName: return String(localized: "Another profile already uses this display name.")
+        case .profileChanged: return String(localized: "The profile changed during download. Review it before updating again.")
+        case .invalidSubscription: return String(localized: "The subscription has no usable outbound configuration.")
+        case .profileNotFound: return String(localized: "This profile is no longer available. Reload the profile list.")
+        case .alreadyExists: return String(localized: "A profile with that name already exists.")
+        case .downloadFailed: return String(localized: "Failed to download profile from the subscription URL.")
+        case .noSubscriptionURL: return String(localized: "This profile has no subscription URL.")
+        case .invalidFileName: return String(localized: "Use 1–80 characters without slashes, leading dots or line breaks.")
+        case .noProfiles: return String(localized: "No JSON profiles found in this folder.")
+        case .invalidProfile: return String(localized: "The selected profile is not a valid sing-box JSON object.")
         }
     }
 }

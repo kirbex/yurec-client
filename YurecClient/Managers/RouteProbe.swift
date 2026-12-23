@@ -5,9 +5,9 @@ enum AutoRouteError: LocalizedError {
     case unavailable, invalidProfile, failed
     var errorDescription: String? {
         switch self {
-        case .unavailable: return "Automatic routing needs a working sing-box executable."
-        case .invalidProfile: return "No compatible routes. Check your profile or select Profile default."
-        case .failed: return "Could not start the local automatic routing channel."
+        case .unavailable: return String(localized: "Automatic routing needs a working sing-box executable.")
+        case .invalidProfile: return String(localized: "No compatible routes. Check your profile or select Profile default.")
+        case .failed: return String(localized: "Could not start the local automatic routing channel.")
         }
     }
 }

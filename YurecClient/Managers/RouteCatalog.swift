@@ -6,7 +6,9 @@ import Darwin
 enum RouteCountry {
     static let regions = Set(Locale.Region.isoRegions.map(\.identifier).filter { $0.count == 2 })
     static func name(_ code: String) -> String {
-        Locale.current.localizedString(forRegionCode: code) ?? code
+        let locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
+        if code == "US", locale.language.languageCode?.identifier == "ru" { return "США" }
+        return locale.localizedString(forRegionCode: code) ?? code
     }
 
     private static let names: [String: String] = {
@@ -58,11 +60,11 @@ enum RoutePolicy: Codable, Equatable {
 
     var title: String {
         switch self {
-        case .failover: return "Switch on failure"
-        case .fastest: return "Lowest latency"
-        case .only(let code): return "Only " + RouteCountry.name(code)
-        case .prefer(let code): return "Prefer " + RouteCountry.name(code)
-        case .group(let name): return "Group · " + name
+        case .failover: return String(localized: "Switch on failure")
+        case .fastest: return String(localized: "Lowest latency")
+        case .only(let code): return String(format: String(localized: "Only %@"), RouteCountry.name(code))
+        case .prefer(let code): return String(format: String(localized: "Prefer %@"), RouteCountry.name(code))
+        case .group(let name): return String(format: String(localized: "Group · %@"), name)
         }
     }
 }

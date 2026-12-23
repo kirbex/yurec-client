@@ -121,9 +121,9 @@ private struct AppRoutingRowView: View {
 /// (compared to `existing`) are silently filtered out.
 func pickAppsForRouting(existing: [AppRoutingEntry]) -> [AppRoutingEntry] {
     let panel = NSOpenPanel()
-    panel.title = "Select Applications or Executables to Route via VPN"
-    panel.prompt = "Add"
-    panel.message = "Choose .app bundles or plain executables (e.g. /usr/local/bin/claude)"
+    panel.title = String(localized: "Select Applications or Executables to Route via VPN")
+    panel.prompt = String(localized: "Add")
+    panel.message = String(localized: "Choose .app bundles or plain executables (e.g. /usr/local/bin/claude)")
     panel.allowsMultipleSelection = true
     panel.canChooseFiles = true
     panel.canChooseDirectories = false

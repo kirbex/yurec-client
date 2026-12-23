@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		FDD4975D3B7B4167A10D2D11 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = FDD4975D3B7B4167A10D2D12 /* Localizable.strings */; };
 		239B1D72CADD4943AB6E0162 /* YurecClientApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 332DD56DA3744BEF87EA1AE5 /* YurecClientApp.swift */; };
 		C4225EEA7020457BA7DE0C5D /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B75D95D4682480DAFEC5F52 /* AppDelegate.swift */; };
 		98CBC126DCDB456F9E2E9EF3 /* ProxyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0D8CEAE29DC4151A1663E8E /* ProxyManager.swift */; };
@@ -42,6 +43,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		FDD4975D3B7B4167A10D2D13 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		FDD4975D3B7B4167A10D2D14 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
 		332DD56DA3744BEF87EA1AE5 /* YurecClientApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YurecClientApp.swift; sourceTree = "<group>"; };
 		0B75D95D4682480DAFEC5F52 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		01C2AC0CB0814B128DAB356C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -100,6 +103,7 @@
 				0382254E566F42F78508E28B /* Managers */,
 				10EFEE895F794B3C81182844 /* UI */,
 				457E3556CCD0435BB8232425 /* Helpers */,
+				FDD4975D3B7B4167A10D2D12 /* Localizable.strings */,
 				6B71C8CD00AF4264BF602598 /* Products */,
 				AA0003000000000000000001 /* Frameworks */,
 			);
@@ -230,6 +234,7 @@
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
+				ru,
 				en,
 				Base,
 			);
@@ -248,10 +253,23 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FDD4975D3B7B4167A10D2D11 /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		FDD4975D3B7B4167A10D2D12 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				FDD4975D3B7B4167A10D2D13 /* en */,
+				FDD4975D3B7B4167A10D2D14 /* ru */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin PBXSourcesBuildPhase section */
 		DD67B307B40B4356AFAF1ADA /* Sources */ = {

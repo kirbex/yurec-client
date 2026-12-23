@@ -33,7 +33,7 @@ enum RouteSelectorConfig {
         case invalidJSON
 
         var errorDescription: String? {
-            "Profile config is not valid JSON."
+            String(localized: "Profile config is not valid JSON.")
         }
     }
 

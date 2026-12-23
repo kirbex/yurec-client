@@ -10,8 +10,8 @@ enum SubscriptionParser {
 
         var errorDescription: String? {
             switch self {
-            case .empty:          return "The subscription response is empty."
-            case .noValidProxies: return "No supported proxy configurations found in the subscription."
+            case .empty:          return String(localized: "The subscription response is empty.")
+            case .noValidProxies: return String(localized: "No supported proxy configurations found in the subscription.")
             }
         }
     }
