@@ -26,6 +26,8 @@ import AppKit
         }
         let start = menu()
         precondition(start.items.first?.state == .on)
+        precondition(start.items.allSatisfy { $0.submenu == nil })
+        precondition(!start.items.contains { $0.title.contains("Premium") })
         precondition(start.item(withTitle: RoutePolicy.prefer("TJ").title) == nil)
         for policy in [RoutePolicy.failover, .fastest, .only("TJ")] {
             hit(policy.title, start)

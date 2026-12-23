@@ -67,6 +67,10 @@ class StatusMenuController: NSObject {
             .sink { [weak self] _ in self?.buildMenu() }
             .store(in: &cancellables)
 
+        NotificationCenter.default.publisher(for: RoutePreferences.labelsChanged)
+            .sink { [weak self] _ in self?.buildMenu() }
+            .store(in: &cancellables)
+
         proxyManager.$automaticStatus
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.buildMenu() }

@@ -70,21 +70,6 @@ enum AutomaticRouteMenu {
             options.addItem(row)
         }
         options.addItem(.separator())
-        let labels = NSMenuItem(title: String(localized: "Countries and groups"), action: nil, keyEquivalent: "")
-        let menu = NSMenu()
-        labels.submenu = menu
-        for route in catalog.routes {
-            let country = route.country.map(RouteCountry.name) ?? String(localized: "Unknown")
-            let group = route.group.map { " · " + $0 } ?? ""
-            menu.addItem(item("\(route.tag) · \(country)\(group)…") {
-                var value = preferences
-                guard let label = edit(route, old: value.labels[route.id]) else { return }
-                value.labels[route.id] = (label.country == nil && label.group == nil) ? nil : label
-                update(value)
-            })
-        }
-        labels.isEnabled = !running
-        options.addItem(labels)
         note(String(localized: "Checks about once a minute · IP may change"))
         if let status {
             options.addItem(.separator())
@@ -93,36 +78,5 @@ enum AutomaticRouteMenu {
             for line in status.details { note(line) }
         }
         return root
-    }
-
-    private static func edit(_ route: AutoRoute, old: RoutePreferences.Label?) -> RoutePreferences.Label? {
-        let dialog = NSAlert()
-        dialog.messageText = route.tag
-        dialog.informativeText = String(localized: "Choose a country hint and an optional failover group. Country-only mode still verifies the exit.")
-        let country = NSPopUpButton(frame: NSRect(x: 0, y: 38, width: 310, height: 28))
-        country.addItem(withTitle: String(localized: "Detect automatically"))
-        for code in RouteCountry.regions.sorted(by: { RouteCountry.name($0) < RouteCountry.name($1) }) {
-            country.addItem(withTitle: RouteCountry.name(code) + " (\(code))")
-            country.lastItem?.representedObject = code
-            if old?.country == code { country.selectItem(at: country.numberOfItems - 1) }
-        }
-        let group = NSTextField(frame: NSRect(x: 0, y: 0, width: 310, height: 24))
-        group.placeholderString = String(localized: "Group name (optional)")
-        group.stringValue = old?.group ?? ""
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 310, height: 68))
-        view.addSubview(country)
-        view.addSubview(group)
-        dialog.accessoryView = view
-        dialog.addButton(withTitle: String(localized: "Save"))
-        dialog.addButton(withTitle: String(localized: "Cancel"))
-        guard dialog.runModal() == .alertFirstButtonReturn else { return nil }
-        let name = group.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard name.count <= 64 && name.rangeOfCharacter(from: .controlCharacters) == nil else {
-            let error = NSAlert()
-            error.messageText = String(localized: "Use up to 64 characters on one line.")
-            error.runModal()
-            return nil
-        }
-        return .init(country: country.selectedItem?.representedObject as? String, group: name.isEmpty ? nil : name)
     }
 }

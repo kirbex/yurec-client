@@ -42,6 +42,7 @@ import SwiftUI
         func manual() -> NSMenu { item.menu!.item(withTitle: ru ? "Маршрут" : "Route")!.submenu! }
         let auto = item.menu!.items.first{$0.title.hasPrefix(ru ? "Автовыбор" : "Automatic routes")}!.submenu!
         precondition(manual().items.count == 4)
+        precondition(auto.items.allSatisfy { $0.submenu == nil })
         precondition(manual().items.last?.title == (ru ? "direct · без VPN" : "direct · without VPN"))
         precondition(auto.item(withTitle: ru ? "Только США" : "Only United States") != nil)
         let policy = auto.item(withTitle: RoutePolicy.only("TJ").title)!
@@ -52,6 +53,14 @@ import SwiftUI
         precondition(RoutePreferences.read(profile.path).policy == nil)
         precondition(manual().item(withTitle: "JP-1")!.state == .on)
         precondition(!ProxyManager.shared.isRunning)
+        let route = RouteCatalog(data)!.routes.first!
+        var labeled = RoutePreferences.read(profile.path)
+        labeled.labels[route.id] = .init(country: "JP", group: "Example")
+        labeled.save(profile.path)
+        NotificationCenter.default.post(name: RoutePreferences.labelsChanged, object: profile.path)
+        let updated = item.menu!.items.first { $0.title.hasPrefix(ru ? "Автовыбор" : "Automatic routes") }!.submenu!
+        precondition(updated.item(withTitle: RoutePolicy.group("Example").title) != nil)
+        precondition(manual().item(withTitle: "JP-1")!.state == .on)
         func render<V: View>(_ root: V, _ width: Int, _ height: Int, _ name: String) throws {
             let view = NSHostingController(rootView: root.background(Color(nsColor: .windowBackgroundColor)))
             let window = NSWindow(contentViewController: view)

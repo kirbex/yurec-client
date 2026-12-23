@@ -40,7 +40,6 @@
 "Connected · %@" = "Подключено · %@";
 "Connection Not Started" = "Не удалось подключиться";
 "Could not start the local automatic routing channel." = "Не удалось запустить локальный канал автовыбора.";
-"Countries and groups" = "Страны и группы";
 "Create" = "Создать";
 "Current size:" = "Размер";
 "Default App Routing · SOCKS5" = "Общий список приложений · SOCKS5";
@@ -101,6 +100,7 @@
 "Remove" = "Удалить";
 "Rename Profile" = "Переименовать профиль";
 "Rename..." = "Переименовать…";
+"Route labels" = "Метки маршрутов";
 "Route" = "Маршрут";
 "SOCKS5  (port %d)" = "SOCKS5  (порт %d)";
 "SOCKS5 (port %d)" = "SOCKS5 (порт %d)";
@@ -111,6 +111,7 @@
 "Select Applications or Executables to Route via VPN" = "Выберите приложения или исполняемые файлы для VPN";
 "Select sing-box binary" = "Выберите исполняемый файл sing-box";
 "Selecting a route…" = "Выбираем маршрут…";
+"Set a country or group for automatic routing. This does not switch routes." = "Укажите страну или группу для автовыбора. Текущий маршрут сохранится.";
 "Settings" = "Настройки";
 "Settings..." = "Настройки…";
 "Shared list · %d" = "Общий список · %d";
@@ -136,7 +137,6 @@
 "This profile is no longer available. Reload the profile list." = "Профиль недоступен. Обновите список профилей.";
 "This subscription is already imported. Select its profile and use Update." = "Эта подписка уже добавлена. Выберите её профиль и нажмите «Обновить».";
 "This turns off automatic routing and briefly disconnects the VPN." = "Автовыбор выключится. При смене маршрута VPN ненадолго отключится.";
-"Unknown" = "Страна неизвестна";
 "Update" = "Обновить";
 "Use 1–80 characters without slashes, leading dots or line breaks." = "Введите от 1 до 80 символов без косых черт и переносов строк. Название не должно начинаться с точки.";
 "Use a name of 1–80 characters without URLs, line breaks or control characters." = "Введите от 1 до 80 символов без ссылок, переносов строк и управляющих символов.";

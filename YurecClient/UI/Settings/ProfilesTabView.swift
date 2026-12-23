@@ -12,6 +12,7 @@ struct ProfilesTabView: View {
     @ObservedObject private var routingStore = AppRoutingStore.shared
     @State private var selectedProfileID: UUID?
     @State private var profileToRename: Profile?
+    @State private var labelOptions: [RouteLabelOption] = []
     @State private var showNewProfileSheet = false
     @State private var showAddSubscriptionSheet = false
     @State private var refreshingProfileID: UUID?
@@ -117,6 +118,7 @@ struct ProfilesTabView: View {
             }
         }
         .onChange(of: selectedProfileID) { _ in loadSettingsForSelected() }
+        .onReceive(profileManager.$profiles) { _ in loadLabelOptions() }
     }
 
     private var toolbar: some View {
@@ -166,6 +168,21 @@ struct ProfilesTabView: View {
                     TextField("2080", text: $socks5PortText)
                         .frame(width: 70)
                         .onSubmit { savePort() }
+                    Spacer()
+                    if !labelOptions.isEmpty {
+                        Menu("Route labels") {
+                            ForEach(labelOptions) { route in
+                                Button { editLabel(route, profile: profile) } label: {
+                                    Text(verbatim: route.tag)
+                                }
+                            }
+                        }
+                        .fixedSize()
+                        .controlSize(.small)
+                        .accessibilityIdentifier("profiles.routeLabels")
+                        .help("Set a country or group for automatic routing. This does not switch routes.")
+                        .disabled(selectedIsConnected || refreshingProfileID != nil)
+                    }
                 }
             }
 
@@ -419,7 +436,27 @@ struct ProfilesTabView: View {
 
     // MARK: - Settings load/save
 
+    private func loadLabelOptions() {
+        guard let profile = selectedProfile, let data = try? Data(contentsOf: profile.path),
+              let catalog = RouteCatalog(data) else { labelOptions = []; return }
+        labelOptions = catalog.routes.map { RouteLabelOption(id: $0.id, tag: $0.tag) }
+    }
+
+    private func editLabel(_ route: RouteLabelOption, profile: Profile) {
+        guard !selectedIsConnected, selectedProfileID == profile.id else { return }
+        let old = RoutePreferences.read(profile.path).labels[route.id]
+        guard let label = RouteLabelOption.edit(route, old: old),
+              !selectedIsConnected, selectedProfileID == profile.id,
+              let data = try? Data(contentsOf: profile.path),
+              RouteCatalog(data)?.routes.contains(where: { $0.id == route.id }) == true else { return }
+        var preferences = RoutePreferences.read(profile.path)
+        preferences.labels[route.id] = label.country == nil && label.group == nil ? nil : label
+        preferences.save(profile.path)
+        NotificationCenter.default.post(name: RoutePreferences.labelsChanged, object: profile.path)
+    }
+
     private func loadSettingsForSelected() {
+        loadLabelOptions()
         guard let profile = selectedProfile else {
             socks5PortText = ""
             profileOverride = false
@@ -577,5 +614,42 @@ struct NewProfileSheet: View {
         }
         .padding(20)
         .frame(width: 320)
+    }
+}
+
+/// Only display metadata is needed by the settings panel.
+private struct RouteLabelOption: Identifiable {
+    let id: String
+    let tag: String
+
+    static func edit(_ route: RouteLabelOption, old: RoutePreferences.Label?) -> RoutePreferences.Label? {
+        let dialog = NSAlert()
+        dialog.messageText = route.tag
+        dialog.informativeText = String(localized: "Choose a country hint and an optional failover group. Country-only mode still verifies the exit.")
+        let country = NSPopUpButton(frame: NSRect(x: 0, y: 38, width: 310, height: 28))
+        country.addItem(withTitle: String(localized: "Detect automatically"))
+        for code in RouteCountry.regions.sorted(by: { RouteCountry.name($0) < RouteCountry.name($1) }) {
+            country.addItem(withTitle: RouteCountry.name(code) + " (\(code))")
+            country.lastItem?.representedObject = code
+            if old?.country == code { country.selectItem(at: country.numberOfItems - 1) }
+        }
+        let group = NSTextField(frame: NSRect(x: 0, y: 0, width: 310, height: 24))
+        group.placeholderString = String(localized: "Group name (optional)")
+        group.stringValue = old?.group ?? ""
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 310, height: 68))
+        view.addSubview(country)
+        view.addSubview(group)
+        dialog.accessoryView = view
+        dialog.addButton(withTitle: String(localized: "Save"))
+        dialog.addButton(withTitle: String(localized: "Cancel"))
+        guard dialog.runModal() == .alertFirstButtonReturn else { return nil }
+        let name = group.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name.count <= 64 && name.rangeOfCharacter(from: .controlCharacters) == nil else {
+            let error = NSAlert()
+            error.messageText = String(localized: "Use up to 64 characters on one line.")
+            error.runModal()
+            return nil
+        }
+        return .init(country: country.selectedItem?.representedObject as? String, group: name.isEmpty ? nil : name)
     }
 }

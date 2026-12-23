@@ -70,6 +70,8 @@ enum RoutePolicy: Codable, Equatable {
 }
 
 struct RoutePreferences: Codable {
+    static let labelsChanged = Notification.Name("YurecClient.routeLabelsChanged")
+
     struct Label: Codable {
         var country: String?
         var group: String?

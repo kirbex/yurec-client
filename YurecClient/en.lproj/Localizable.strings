@@ -40,7 +40,6 @@
 "Connected · %@" = "Connected · %@";
 "Connection Not Started" = "Connection Not Started";
 "Could not start the local automatic routing channel." = "Could not start the local automatic routing channel.";
-"Countries and groups" = "Countries and groups";
 "Create" = "Create";
 "Current size:" = "Current size:";
 "Default App Routing · SOCKS5" = "Default App Routing · SOCKS5";
@@ -101,6 +100,7 @@
 "Remove" = "Remove";
 "Rename Profile" = "Rename Profile";
 "Rename..." = "Rename...";
+"Route labels" = "Route labels";
 "Route" = "Route";
 "SOCKS5  (port %d)" = "SOCKS5  (port %d)";
 "SOCKS5 (port %d)" = "SOCKS5 (port %d)";
@@ -111,6 +111,7 @@
 "Select Applications or Executables to Route via VPN" = "Select Applications or Executables to Route via VPN";
 "Select sing-box binary" = "Select sing-box binary";
 "Selecting a route…" = "Selecting a route…";
+"Set a country or group for automatic routing. This does not switch routes." = "Set a country or group for automatic routing. This does not switch routes.";
 "Settings" = "Settings";
 "Settings..." = "Settings...";
 "Shared list · %d" = "Shared list · %d";
@@ -136,7 +137,6 @@
 "This profile is no longer available. Reload the profile list." = "This profile is no longer available. Reload the profile list.";
 "This subscription is already imported. Select its profile and use Update." = "This subscription is already imported. Select its profile and use Update.";
 "This turns off automatic routing and briefly disconnects the VPN." = "This turns off automatic routing and briefly disconnects the VPN.";
-"Unknown" = "Unknown";
 "Update" = "Update";
 "Use 1–80 characters without slashes, leading dots or line breaks." = "Use 1–80 characters without slashes, leading dots or line breaks.";
 "Use a name of 1–80 characters without URLs, line breaks or control characters." = "Use a name of 1–80 characters without URLs, line breaks or control characters.";
